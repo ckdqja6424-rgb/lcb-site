@@ -117,7 +117,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   };
 
   return (
-    <aside className="w-80 bg-white border-l border-neutral-950 flex flex-col h-[calc(100vh-3.5rem)] overflow-y-auto select-none z-20">
+    <aside className="w-72 shrink-0 bg-white border-l border-neutral-950 flex flex-col h-[calc(100vh-3.5rem)] overflow-y-auto select-none z-20">
       {/* SECTION 0: ACTIVE PLATE LAYER WORKSPACE SWITCHER */}
       <div className="p-3.5 bg-neutral-950 text-white border-b border-neutral-950">
         <div className="flex items-center justify-between mb-1.5">
@@ -608,42 +608,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       </div>
 
-      {/* SECTION 4: PURE LAYERED VECTOR EXPORT */}
-      <div className="p-4 bg-white space-y-2">
-        <button
-          onClick={onExportSvg}
-          className="w-full py-2.5 px-3 bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-between transition-colors"
-        >
-          <span>도판 {currentPlateMeta.code} SVG 받기 (레이어별)</span>
-          <span className="font-mono text-[10px] text-neutral-400">
-            LAYERED
-          </span>
-        </button>
-
-        <div className="flex gap-2">
-          <button
-            onClick={onExportPng}
-            className="flex-1 py-2 px-3 bg-white hover:bg-neutral-100 text-neutral-950 border border-neutral-950 font-bold text-xs uppercase tracking-wider transition-colors"
-          >
-            PNG 받기 ({exportSettings.scale}배)
-          </button>
-          <button
-            onClick={() =>
-              onChangeExportSettings({
-                scale:
-                  exportSettings.scale === 1
-                    ? 2
-                    : exportSettings.scale === 2
-                    ? 4
-                    : 1,
-              })
-            }
-            className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 border border-neutral-950 font-mono text-xs font-black"
-          >
-            {exportSettings.scale}X
-          </button>
-        </div>
-      </div>
     </aside>
   );
 };

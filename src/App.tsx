@@ -103,6 +103,24 @@ export const App: React.FC = () => {
     useState<FabricDiagramObject | null>(null);
   const [layers, setLayers] = useState<LayerItem[]>([]);
   const [zoom, setZoom] = useState<number>(1);
+  const editorMainRef = useRef<HTMLElement | null>(null);
+  // 편집 영역 크기에 맞춰 캔버스 배율 자동 맞춤
+  const fitZoom = useCallback(() => {
+    const el = editorMainRef.current;
+    if (!el || el.clientWidth === 0) return;
+    const fit = Math.min(
+      (el.clientWidth - 32) / CANVAS_WIDTH,
+      (el.clientHeight - 80) / CANVAS_HEIGHT
+    );
+    setZoom(Math.max(0.3, Math.min(1.6, +fit.toFixed(2))));
+  }, []);
+  useEffect(() => {
+    const el = editorMainRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => fitZoom());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitZoom]);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -1558,8 +1576,8 @@ export const App: React.FC = () => {
         canRedo={canRedo}
         zoom={zoom}
         onZoomIn={() => setZoom((z) => Math.min(1.6, +(z + 0.1).toFixed(2)))}
-        onZoomOut={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}
-        onResetZoom={() => setZoom(1)}
+        onZoomOut={() => setZoom((z) => Math.max(0.3, +(z - 0.1).toFixed(2)))}
+        onResetZoom={fitZoom}
         showGrid={showGrid}
         onToggleGrid={() => {
           setShowGrid((prev) => {
@@ -1637,7 +1655,9 @@ export const App: React.FC = () => {
           onSelectTool={handleSelectTool}
           onQuickAddElement={handleQuickAddElement}
           onGenerateFullPreset={() => {
-            handleResetCurrentPlateLayer();
+            if (window.confirm('이 도판에서 고친 내용을 모두 지우고 처음 상태로 되돌릴까요?')) {
+              handleResetCurrentPlateLayer();
+            }
           }}
           isDrawingPolygon={activeTool === 'polygon-draw'}
           polygonPointsCount={polygonDraftPoints.length}
@@ -1650,7 +1670,8 @@ export const App: React.FC = () => {
 
         {/* Center Interactive Vector Canvas Stage */}
         <main
-          className="flex-1 arch-studio-grid flex flex-col items-center justify-between overflow-auto p-4 relative"
+          ref={editorMainRef}
+          className="flex-1 min-w-0 arch-studio-grid flex flex-col items-center justify-between overflow-auto p-4 relative"
           onDragOver={(e) => {
             e.preventDefault();
             setIsDraggingOver(true);
@@ -1667,14 +1688,24 @@ export const App: React.FC = () => {
         >
           {/* Top Per-Plate Independent Layer Switcher Bar */}
           <div className="z-20 flex items-center bg-white border border-neutral-950 shadow-sm mb-2 max-w-full overflow-x-auto">
-            <span className="font-mono text-[10px] font-black text-white bg-neutral-950 px-3 py-1.5 uppercase shrink-0">
-              편집할 도판:
+            <span className="text-[11px] font-black text-white bg-neutral-950 px-3 py-1.5 shrink-0">
+              담은 도판
             </span>
-            {SITEDIA_PLATES.map((p) => (
+            {(() => {
+              let picked: string[] = [];
+              try {
+                picked = JSON.parse(localStorage.getItem('lcb.selectedPlates.v1') || '[]');
+              } catch {
+                /* ignore */
+              }
+              const list = SITEDIA_PLATES.filter((p) => picked.includes(p.id) || p.id === activePlateId);
+              return list.length ? list : SITEDIA_PLATES.slice(0, 8);
+            })().map((p) => (
               <button
                 key={p.id}
                 onClick={() => handleLoadPureVectorPlate(p.id)}
-                className={`px-3 py-1.5 font-mono text-[10px] font-bold uppercase border-r border-neutral-200 shrink-0 transition-colors ${
+                title={p.titleKo}
+                className={`px-3 py-1.5 text-[11px] font-bold border-r border-neutral-200 shrink-0 transition-colors ${
                   activePlateId === p.id
                     ? 'bg-neutral-950 text-white'
                     : 'bg-white text-neutral-800 hover:bg-neutral-100'
@@ -1695,14 +1726,18 @@ export const App: React.FC = () => {
 
           {/* Fabric.js Vector Canvas Frame */}
           <div className="flex-1 flex items-center justify-center w-full overflow-auto">
-            <div
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
-              className="transition-transform duration-150 shadow-xl border border-neutral-950 bg-white"
-            >
-              <canvas ref={canvasElRef} />
+            <div style={{ width: CANVAS_WIDTH * zoom, height: CANVAS_HEIGHT * zoom }} className="relative shrink-0">
+              <div
+                style={{
+                  transform: `scale(${zoom})`,
+                  transformOrigin: 'top left',
+                  width: CANVAS_WIDTH,
+                  height: CANVAS_HEIGHT,
+                }}
+                className="absolute top-0 left-0 shadow-xl border border-neutral-950 bg-white"
+              >
+                <canvas ref={canvasElRef} />
+              </div>
             </div>
           </div>
         </main>

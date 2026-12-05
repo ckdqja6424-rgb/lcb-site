@@ -48,35 +48,35 @@ const RAIL_CATEGORIES: Array<{
     id: 'site-boundary',
     code: '01',
     label: '대지 경계',
-    shortLabel: 'SITE',
+    shortLabel: '대지',
     icon: Pentagon,
   },
   {
     id: 'sun-north',
     code: '02',
     label: '일조 · 방위',
-    shortLabel: 'SOLAR',
+    shortLabel: '일조·방위',
     icon: Sun,
   },
   {
     id: 'flow-arrows',
     code: '03',
     label: '동선 화살표',
-    shortLabel: 'FLOW',
+    shortLabel: '동선',
     icon: Spline,
   },
   {
     id: 'view-wind',
     code: '04',
     label: '조망 · 바람',
-    shortLabel: 'CLIMATE',
+    shortLabel: '조망·바람',
     icon: Eye,
   },
   {
     id: 'noise-landmark',
     code: '05',
     label: '소음 · 핀',
-    shortLabel: 'NODES',
+    shortLabel: '글자·핀',
     icon: MapPin,
   },
 ];
@@ -93,6 +93,9 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
 }) => {
   const [activeCategory, setActiveCategory] =
     useState<LeftToolCategory>('site-boundary');
+  // 도구 서랍은 기본으로 닫아 캔버스를 넓게 쓴다. 그리는 중에는 안내를 위해 열어 둔다.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const showDrawer = drawerOpen || isDrawingPolygon || activeTool === 'flow-curve-draw';
 
   return (
     <aside className="flex h-[calc(100vh-3.5rem)] select-none z-20 bg-white border-r border-neutral-950">
@@ -118,11 +121,18 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           {/* 5 Core Diagram Categories */}
           {RAIL_CATEGORIES.map((cat) => {
             const IconComp = cat.icon;
-            const isSelected = activeCategory === cat.id;
+            const isSelected = showDrawer && activeCategory === cat.id;
             return (
               <button
                 key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => {
+                  if (drawerOpen && activeCategory === cat.id) setDrawerOpen(false);
+                  else {
+                    setActiveCategory(cat.id);
+                    setDrawerOpen(true);
+                  }
+                }}
+                aria-expanded={isSelected}
                 className={`w-full py-3.5 border-b border-neutral-200 flex flex-col items-center justify-center gap-1 transition-colors ${
                   isSelected
                     ? 'bg-neutral-950 text-white'
@@ -147,17 +157,21 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           <button
             onClick={onGenerateFullPreset}
             className="w-full py-3 bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-950 flex flex-col items-center justify-center gap-0.5 transition-colors"
-            title="종합 대지분석 벡터 다이어그램 재배치"
+            title="이 도판의 수정 내용을 지우고 처음 상태로 되돌립니다"
           >
-            <span className="font-mono text-[9px] font-black">종합</span>
-            <span className="text-[9px] font-bold">종합생성</span>
+            <span className="text-[10px] font-bold">처음으로</span>
           </button>
         </div>
       </div>
 
       {/* 2. Sub-Tool Drawer */}
-      <div className="w-64 bg-white flex flex-col overflow-y-auto p-4 justify-between">
+      {showDrawer && (
+      <div className="w-60 bg-white flex flex-col overflow-y-auto p-4 justify-between">
         <div className="space-y-4">
+          <div className="flex items-center justify-between -mt-1">
+            <span className="text-xs font-black">{RAIL_CATEGORIES.find((c) => c.id === activeCategory)?.label}</span>
+            <button onClick={() => setDrawerOpen(false)} className="text-neutral-500 hover:text-neutral-950 text-sm px-1" aria-label="도구 서랍 닫기">✕</button>
+          </div>
           {/* Active Drawing Banner */}
           {isDrawingPolygon && (
             <div className="p-3 bg-neutral-950 text-white text-xs space-y-2">
@@ -527,6 +541,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           캔버스의 모든 건물·도로·화살표는 <strong>개별 선택이 가능한 독립 벡터</strong>입니다. 그룹 기호도 우측에서 <strong>[그룹 해제]</strong>할 수 있습니다.
         </div>
       </div>
+      )}
     </aside>
   );
 };
