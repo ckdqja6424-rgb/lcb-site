@@ -155,7 +155,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                대지 개요 · 도판 {SITEDIA_PLATES.length}장 · PNG/SVG
+                도판 골라 담기 · A3 보드 · PNG/SVG
               </div>
             </div>
           </button>

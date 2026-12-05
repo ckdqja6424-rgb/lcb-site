@@ -18,6 +18,59 @@ import { renderToSvgString } from '../utils/svgPlateExport';
 const ATTRIBUTION_TEXT =
   '출처: 국토교통부 브이월드(VWorld) 공간정보 오픈플랫폼(건물·용도지역·연속지적도·개별공시지가) · 국토지리정보원(도로·지형) · © OpenStreetMap 기여자, openstreetmap.org/copyright (ODbL)';
 
+type PlateAspect = '4:3' | '1:1';
+
+// 스튜디오 대지분석 패널에 거의 항상 들어가는 도판
+const RECOMMENDED_IDS = [
+  'figure-ground',
+  'building-use',
+  'building-height',
+  'land-zoning',
+  'road-hierarchy',
+  'green-network',
+  'topography-slope',
+  'sun-shadow',
+];
+// 다른 도판과 겹쳐 목록에서 뺀 도판 (반전 보이드는 놀리맵·도시조직과 중복)
+const HIDDEN_IDS = ['void-ground'];
+const VISIBLE_PLATES = SITEDIA_PLATES.filter((p) => !HIDDEN_IDS.includes(p.id));
+
+// 바로 쓰는 출력 프리셋
+const PANEL_PRESET: Partial<PlateStyleOptions> = {
+  background: 'transparent',
+  showTitle: false,
+  showLegend: true,
+  showNorthArrow: true,
+  showScaleBar: true,
+};
+const REPORT_PRESET: Partial<PlateStyleOptions> = {
+  background: 'white',
+  showTitle: true,
+  showLegend: true,
+  showNorthArrow: true,
+  showScaleBar: true,
+};
+const matchesPreset = (st: PlateStyleOptions, pr: Partial<PlateStyleOptions>) =>
+  (Object.keys(pr) as (keyof PlateStyleOptions)[]).every((k) => st[k] === pr[k]);
+
+// 해상도: 인쇄 크기 기준 (300dpi 가로 픽셀)
+const EXPORT_SIZES: { px: number; label: string }[] = [
+  { px: 1800, label: '작게 · A6' },
+  { px: 3500, label: '보통 · A4' },
+  { px: 5000, label: '크게 · A3' },
+];
+
+const SELECT_STORAGE_KEY = 'lcb.selectedPlates.v1';
+function loadSelected(): string[] {
+  try {
+    const raw = localStorage.getItem(SELECT_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    /* ignore */
+  }
+  return RECOMMENDED_IDS;
+}
+
 const STYLE_STORAGE_KEY = 'sitedia.plateStyle.v1';
 function loadStoredStyle(): PlateStyleOptions {
   try {
@@ -39,6 +92,11 @@ interface SiteDiaPlateGridProps {
   onOpenArchiMapStudio?: () => void;
 }
 
+const cleanLegend = (label: string) =>
+  /^[A-Z][A-Z\s&/.-]*\(([^)]+)\)$/.test(label)
+    ? label.replace(/^.*\(([^)]+)\)$/, '$1')
+    : label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '');
+
 const PlateCardCanvas: React.FC<{
   plate: SiteDiaPlateMeta;
   address: string;
@@ -50,6 +108,10 @@ const PlateCardCanvas: React.FC<{
   underlayImage: HTMLImageElement | null;
   showUnderlayMap: boolean;
   plateStyle: PlateStyleOptions;
+  aspect: PlateAspect;
+  selected: boolean;
+  recommended: boolean;
+  onToggleSelect: (plate: SiteDiaPlateMeta) => void;
   onOpenInVectorStudio: (plate: SiteDiaPlateMeta) => void;
   onDownloadPlatePng: (plate: SiteDiaPlateMeta) => void;
   onDownloadPlateSvg: (plate: SiteDiaPlateMeta) => void;
@@ -64,11 +126,16 @@ const PlateCardCanvas: React.FC<{
   underlayImage,
   showUnderlayMap,
   plateStyle,
+  aspect,
+  selected,
+  recommended,
+  onToggleSelect,
   onOpenInVectorStudio,
   onDownloadPlatePng,
   onDownloadPlateSvg,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ch = aspect === '1:1' ? 800 : 600;
 
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -84,111 +151,59 @@ const PlateCardCanvas: React.FC<{
       showUnderlayMap,
       style: plateStyle,
     });
-  }, [
-    plateStyle,
-    plate.id,
-    address,
-    lat,
-    lng,
-    radiusMeters,
-    frameShape,
-    gisVersion,
-    underlayImage,
-    showUnderlayMap,
-  ]);
+  }, [plateStyle, plate.id, address, lat, lng, radiusMeters, frameShape, gisVersion, underlayImage, showUnderlayMap, ch]);
 
   return (
-    <div className="bg-white border border-neutral-950 flex flex-col group transition-all">
-      {/* Top Plate Index Strip */}
-      <div className="px-4 py-2.5 border-b border-neutral-950 flex items-center justify-between bg-neutral-50 group-hover:bg-neutral-950 group-hover:text-white transition-colors">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs font-black">{plate.code}</span>
-          <span className="text-sm font-black break-keep">
-            {plate.titleKo}
-          </span>
-        </div>
-        <span className="font-mono text-[11px] opacity-60 hidden sm:inline">
-          {plate.titleEn}
-        </span>
-      </div>
-
-      {/* Rendered Plate Canvas Preview */}
-      <div
-        onClick={() => onOpenInVectorStudio(plate)}
-        className="relative bg-white aspect-[4/3] w-full overflow-hidden cursor-pointer border-b border-neutral-950"
-      >
-        <canvas
-          ref={canvasRef}
-          width={800}
-          height={600}
-          className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-200"
+    <div className={`bg-white flex flex-col transition-all ${selected ? 'border-2 border-red-600 shadow-[0_0_0_2px_rgba(220,38,38,0.15)]' : 'border border-neutral-300 hover:border-neutral-950'}`}>
+      {/* 제목 + 담기 */}
+      <label className="px-3 py-2 flex items-center gap-2 cursor-pointer border-b border-neutral-200">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelect(plate)}
+          className="w-4 h-4 accent-red-600 shrink-0"
+          aria-label={`${plate.titleKo} 패널에 담기`}
         />
+        <span className="font-mono text-xs font-black text-neutral-500">{plate.code}</span>
+        <span className="text-sm font-black break-keep flex-1 min-w-0">{plate.titleKo}</span>
+        {recommended && <span className="text-[10px] font-bold px-1.5 py-0.5 bg-neutral-100 text-neutral-600 shrink-0">추천</span>}
+      </label>
 
-        {/* Stark BIG/OMA Hover Action Overlay */}
-        <div className="absolute inset-0 bg-neutral-950/80 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2 p-6">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenInVectorStudio(plate);
-            }}
-            className="w-60 py-2.5 px-4 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-black uppercase tracking-wider border border-white transition-colors"
-          >
-            벡터 편집에서 열기 →
-          </button>
-          <span className="text-xs text-neutral-300 font-medium text-center">
-            건물·도로·화살표를 하나씩 고칠 수 있어요
-          </span>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onDownloadPlatePng(plate);
-            }}
-            className="mt-2 py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-xs font-bold border border-white/50"
-          >
-            이 도판 PNG 받기
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onDownloadPlateSvg(plate);
-            }}
-            className="py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-xs font-bold border border-white/50"
-          >
-            이 도판 SVG 받기
-          </button>
-        </div>
-      </div>
+      {/* 미리보기: 누르면 담기/빼기 */}
+      <button
+        type="button"
+        onClick={() => onToggleSelect(plate)}
+        className={`relative w-full overflow-hidden ${aspect === '1:1' ? 'aspect-square' : 'aspect-[4/3]'} ${plateStyle.background === 'transparent' ? 'bg-[conic-gradient(#f3f3f3_25%,#fff_0_50%,#f3f3f3_0_75%,#fff_0)] bg-[length:16px_16px]' : 'bg-white'}`}
+        aria-pressed={selected}
+        title={selected ? '패널에서 빼기' : '패널에 담기'}
+      >
+        <canvas ref={canvasRef} width={800} height={ch} className="w-full h-full object-contain" />
+        {selected && (
+          <span className="absolute top-2 right-2 bg-red-600 text-white text-[11px] font-black px-2 py-0.5">담김 ✓</span>
+        )}
+      </button>
 
-      {/* Card Footer Description & Legend */}
-      <div className="p-4 flex-1 flex flex-col justify-between bg-white">
-        <div>
-          <p className="text-[13px] text-neutral-600 leading-relaxed">
-            {plate.description}
-          </p>
-        </div>
-
-        <div className="mt-4 pt-3 border-t border-neutral-200 flex items-end justify-between gap-2">
-          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
-            {plate.legends.map((leg, i) => (
+      {/* 설명 · 범례 · 동작 */}
+      <div className="px-3 pt-2 pb-3 flex-1 flex flex-col gap-2 border-t border-neutral-200">
+        <p className="text-xs text-neutral-600 leading-relaxed line-clamp-2" title={plate.description}>
+          {plate.description}
+        </p>
+        <div className="flex items-center gap-x-2.5 gap-y-1 flex-wrap">
+          {plate.legends.map((leg, i) => (
+            <span key={i} className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-700">
               <span
-                key={i}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-neutral-800"
-              >
-                <span
-                  className="w-2.5 h-2.5 border border-neutral-950"
-                  style={{ backgroundColor: plate.id === 'building-use' ? (USE_PALETTES[plateStyle.palette] || USE_PALETTES.default).colors[i] ?? leg.color : leg.color }}
-                />
-                <span>{/^[A-Z][A-Z\s&/.-]*\(([^)]+)\)$/.test(leg.label) ? leg.label.replace(/^.*\(([^)]+)\)$/, '$1') : leg.label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '')}</span>
-              </span>
-            ))}
-          </div>
-
-          <button
-            onClick={() => onOpenInVectorStudio(plate)}
-            className="text-xs font-black text-neutral-950 hover:underline shrink-0"
-          >
-            편집 →
-          </button>
+                className="w-2.5 h-2.5 border border-neutral-950"
+                style={{ backgroundColor: plate.id === 'building-use' ? (USE_PALETTES[plateStyle.palette] || USE_PALETTES.default).colors[i] ?? leg.color : leg.color }}
+              />
+              {cleanLegend(leg.label)}
+            </span>
+          ))}
+        </div>
+        <div className="mt-auto pt-2 flex items-center gap-1.5 text-xs font-bold">
+          <button onClick={() => onDownloadPlatePng(plate)} className="px-2.5 py-1 border border-neutral-950 hover:bg-neutral-950 hover:text-white">PNG</button>
+          <button onClick={() => onDownloadPlateSvg(plate)} className="px-2.5 py-1 border border-neutral-950 hover:bg-neutral-950 hover:text-white" title="일러스트레이터에서 열어 수정할 수 있는 벡터">SVG</button>
+          <div className="flex-1" />
+          <button onClick={() => onOpenInVectorStudio(plate)} className="px-2 py-1 text-neutral-600 hover:text-neutral-950 hover:underline">직접 편집 →</button>
         </div>
       </div>
     </div>
@@ -217,6 +232,9 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   onOpenArchiMapStudio,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedIds, setSelectedIds] = useState<string[]>(loadSelected);
+  const [aspect, setAspect] = useState<PlateAspect>('4:3');
+  const [summaryCopied, setSummaryCopied] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [radiusMeters, setRadiusMeters] = useState<250 | 500 | 1000>(250);
   const [frameShape, setFrameShape] = useState<PlateFrameShape>('circle');
@@ -228,7 +246,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   const [showUnderlayOnPlates, setShowUnderlayOnPlates] =
     useState<boolean>(true);
   const [plateStyle, setPlateStyle] = useState<PlateStyleOptions>(loadStoredStyle);
-  const [exportPx, setExportPx] = useState<number>(2000);
+  const [exportPx, setExportPx] = useState<number>(3500);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -239,6 +257,21 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
       /* ignore */
     }
   }, [plateStyle]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SELECT_STORAGE_KEY, JSON.stringify(selectedIds));
+    } catch {
+      /* ignore */
+    }
+  }, [selectedIds]);
+
+  const toggleSelect = (plate: SiteDiaPlateMeta) =>
+    setSelectedIds((prev) =>
+      prev.includes(plate.id) ? prev.filter((id) => id !== plate.id) : [...prev, plate.id]
+    );
+  // 도판 번호 순서대로
+  const selectedPlates = VISIBLE_PLATES.filter((p) => selectedIds.includes(p.id));
 
   const updateStyle = (patch: Partial<PlateStyleOptions>) =>
     setPlateStyle((prev) => ({ ...prev, ...patch }));
@@ -277,7 +310,8 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   );
 
   const categories = [
-    { id: 'ALL', label: `전체 ${SITEDIA_PLATES.length}장` },
+    { id: 'ALL', label: `전체 ${VISIBLE_PLATES.length}` },
+    { id: 'PICKED', label: `담은 도판 ${selectedPlates.length}` },
     { id: 'MASS & USE', label: '건축물·밀도' },
     { id: 'ZONING & PARCEL', label: '용도·지적' },
     { id: 'ACCESS & INFRA', label: '도로·교통' },
@@ -286,13 +320,15 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
 
   const filteredPlates =
     selectedCategory === 'ALL'
-      ? SITEDIA_PLATES
-      : SITEDIA_PLATES.filter((p) => p.category === selectedCategory);
+      ? VISIBLE_PLATES
+      : selectedCategory === 'PICKED'
+      ? selectedPlates
+      : VISIBLE_PLATES.filter((p) => p.category === selectedCategory);
 
   const handleDownloadPlatePng = (plate: SiteDiaPlateMeta) => {
     const offscreen = renderPlateOffscreen(plate);
     const link = document.createElement('a');
-    link.download = `sitedia-${plate.code}-${plate.id}.png`;
+    link.download = `lcb-site-${plate.code}-${plate.id}.png`;
     link.href = offscreen.toDataURL('image/png');
     document.body.appendChild(link);
     link.click();
@@ -302,7 +338,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   const renderPlateOffscreen = (plate: SiteDiaPlateMeta) => {
     const offscreen = document.createElement('canvas');
     offscreen.width = exportPx;
-    offscreen.height = Math.round(exportPx * 0.75);
+    offscreen.height = aspect === '1:1' ? exportPx : Math.round(exportPx * 0.75);
     renderSiteDiaPlateToCanvas(offscreen, {
       plateId: plate.id,
       address,
@@ -319,7 +355,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   };
 
   const buildPlateSvg = (plate: SiteDiaPlateMeta) =>
-    renderToSvgString(1600, 1200, (c) =>
+    renderToSvgString(1600, aspect === '1:1' ? 1600 : 1200, (c) =>
       renderSiteDiaPlateToCanvas(c, {
         plateId: plate.id,
         address,
@@ -338,7 +374,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const svg = buildPlateSvg(plate);
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     const link = document.createElement('a');
-    link.download = `sitedia-${plate.code}-${plate.id}.svg`;
+    link.download = `lcb-site-${plate.code}-${plate.id}.svg`;
     link.href = url;
     document.body.appendChild(link);
     link.click();
@@ -348,7 +384,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
 
   const handleDownloadAllSvgZip = async () => {
     const zip = new JSZip();
-    const list = filteredPlates;
+    const list = selectedPlates;
     for (let i = 0; i < list.length; i++) {
       setZipProgress(`SVG ${i + 1}/${list.length}`);
       await new Promise((r) => setTimeout(r, 0));
@@ -370,7 +406,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
 
   const handleDownloadAllZip = async () => {
     const zip = new JSZip();
-    const list = filteredPlates;
+    const list = selectedPlates;
     for (let i = 0; i < list.length; i++) {
       const plate = list[i];
       setZipProgress(`${i + 1}/${list.length}`);
@@ -393,6 +429,117 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     setZipProgress(null);
   };
 
+  // 담은 도판을 A3 가로 비율 한 장으로 묶기 (패널에 바로 앉히는 용도)
+  const handleDownloadBoard = async () => {
+    const list = selectedPlates;
+    if (!list.length) return;
+    setZipProgress('보드 만드는 중');
+    await new Promise((r) => setTimeout(r, 0));
+    const W = 4961;
+    const H = 3508;
+    const board = document.createElement('canvas');
+    board.width = W;
+    board.height = H;
+    const g = board.getContext('2d')!;
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, W, H);
+    const M = 140;
+    const headH = 230;
+    const footH = 110;
+    const n = list.length;
+    const cols = n <= 3 ? n : n <= 4 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : 5;
+    const rows = Math.ceil(n / cols);
+    const gap = 60;
+    const capH = 90;
+    const cellW = (W - M * 2 - gap * (cols - 1)) / cols;
+    const cellH = (H - M * 2 - headH - footH - gap * (rows - 1)) / rows;
+    // 헤더
+    g.fillStyle = '#0a0a0a';
+    g.font = '900 96px Pretendard, "Noto Sans KR", sans-serif';
+    g.textBaseline = 'top';
+    g.fillText('SITE ANALYSIS', M, M);
+    g.font = '500 48px Pretendard, "Noto Sans KR", sans-serif';
+    g.fillStyle = '#404040';
+    const facts = [
+      address,
+      metrics.primaryZoning,
+      metrics.siteAreaSqm != null ? `대지 ${metrics.siteAreaSqm.toLocaleString()}㎡` : null,
+      `반경 ${radiusMeters}m`,
+    ].filter(Boolean).join('   ·   ');
+    g.fillText(facts, M, M + 118);
+    g.fillRect(M, M + headH - 30, W - M * 2, 6);
+    for (let i = 0; i < n; i++) {
+      setZipProgress(`보드 ${i + 1}/${n}`);
+      await new Promise((r) => setTimeout(r, 0));
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      const x = M + c * (cellW + gap);
+      const y = M + headH + r * (cellH + gap);
+      const plate = list[i];
+      g.fillStyle = '#0a0a0a';
+      g.font = '900 44px Pretendard, "Noto Sans KR", sans-serif';
+      g.fillText(`${plate.code}  ${plate.titleKo}`, x, y + 10);
+      const imgH = cellH - capH;
+      const off = document.createElement('canvas');
+      off.width = Math.round(cellW);
+      off.height = Math.round(imgH);
+      renderSiteDiaPlateToCanvas(off, {
+        plateId: plate.id,
+        address,
+        lat,
+        lng,
+        radiusMeters,
+        frameShape,
+        includeHeaderAndLegend: true,
+        underlayImage: underlayImgEl,
+        showUnderlayMap: showUnderlayOnPlates,
+        style: { ...plateStyle, background: 'white', showTitle: false },
+      });
+      g.drawImage(off, x, y + capH);
+    }
+    g.fillStyle = '#737373';
+    g.font = '400 30px Pretendard, "Noto Sans KR", sans-serif';
+    g.fillText(ATTRIBUTION_TEXT, M, H - M - 30);
+    const blob: Blob | null = await new Promise((r) => board.toBlob(r, 'image/png'));
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = `lcb-site-board-A3-${n}plates.png`;
+      link.href = url;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    }
+    setZipProgress(null);
+  };
+
+  // 패널 캡션·보고서에 붙여 넣을 대지 개요 문장
+  const handleCopySummary = async () => {
+    const lines = [
+      `대지: ${address}`,
+      `용도지역: ${metrics.primaryZoning}`,
+      metrics.siteAreaSqm != null ? `대지면적: ${metrics.siteAreaSqm.toLocaleString()}㎡` : null,
+      metrics.avgElevM != null ? `대지 표고: ${metrics.avgElevM}m` : null,
+      `주변 ${radiusMeters}m: 건물 ${metrics.buildingCount.toLocaleString()}동` +
+        (metrics.avgFloors != null ? `, 평균 ${metrics.avgFloors}층` : '') +
+        (metrics.maxFloors != null ? ` (최고 ${metrics.maxFloors}층)` : '') +
+        (metrics.avgYear != null ? `, 평균 준공 ${metrics.avgYear}년` : '') +
+        (metrics.topUseName ? `, 주용도 ${metrics.topUseName}${metrics.topUsePct != null ? ` ${metrics.topUsePct}%` : ''}` : ''),
+      metrics.bcrPercent != null ? `주변 밀도: 건폐 ${metrics.bcrPercent}% · 용적 ${metrics.farEstimate ?? '—'}%` : null,
+      metrics.transitDistanceM != null ? `가까운 대중교통: ${metrics.transitDistanceM}m` : null,
+      '',
+      ATTRIBUTION_TEXT,
+    ].filter((l) => l !== null);
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setSummaryCopied(true);
+      setTimeout(() => setSummaryCopied(false), 1800);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const handleCopyAttribution = async () => {
     try {
       await navigator.clipboard.writeText(ATTRIBUTION_TEXT);
@@ -408,7 +555,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const blob = new Blob([dxfContent], { type: 'application/dxf' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `sitedia-cad-base-${radiusMeters}m.dxf`;
+    link.download = `lcb-site-cad-base-${radiusMeters}m.dxf`;
     link.href = url;
     document.body.appendChild(link);
     link.click();
@@ -458,6 +605,13 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                 대지 다시 지정
               </button>
               <button
+                onClick={handleCopySummary}
+                className="px-3 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-bold whitespace-nowrap transition-colors"
+                title="패널 캡션에 붙여 넣을 대지 개요 문장을 복사합니다"
+              >
+                {summaryCopied ? '복사됨 ✓' : '개요 글 복사'}
+              </button>
+              <button
                 onClick={handleDownloadDxf}
                 className="px-3 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-bold whitespace-nowrap transition-colors"
               >
@@ -494,101 +648,67 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
           </div>
         </section>
 
-        {/* SECTION 02: FILTER BAR & FRAME CONTROLS */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-neutral-950 p-3">
-          <div className="flex flex-wrap items-center gap-1">
-            {categories.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 text-sm font-black transition-colors ${
-                  selectedCategory === cat.id
-                    ? 'bg-neutral-950 text-white'
-                    : 'bg-white text-neutral-700 hover:bg-neutral-100'
-                }`}
-              >
-                {cat.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* VWorld Map Underlay Toggle on Plates */}
+        {/* 작업 막대: 담기 → 출력 형식 → 받기 */}
+        <section className="bg-white border border-neutral-950 sticky top-0 z-20 shadow-sm">
+          <div className="px-3 py-2 flex flex-wrap items-center gap-2 border-b border-neutral-200">
+            <div className="text-sm font-black whitespace-nowrap">
+              패널에 담은 도판 <span className="text-red-600">{selectedPlates.length}장</span>
+            </div>
+            <button onClick={() => setSelectedIds(RECOMMENDED_IDS)} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">추천 8장으로</button>
+            <button onClick={() => setSelectedIds([])} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">모두 빼기</button>
+            <div className="flex-1" />
             <button
-              onClick={() => setShowUnderlayOnPlates((v) => !v)}
-              className={`px-3 py-1 text-xs font-bold uppercase border border-neutral-950 transition-colors ${
-                showUnderlayOnPlates
-                  ? 'bg-neutral-950 text-white'
-                  : 'bg-white text-neutral-800 hover:bg-neutral-100'
-              }`}
+              onClick={handleDownloadBoard}
+              disabled={!!zipProgress || !selectedPlates.length}
+              className="px-4 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-black whitespace-nowrap"
+              title="담은 도판을 A3 가로 한 장(300dpi)으로 묶어 받습니다"
             >
-              배경 지도 {showUnderlayOnPlates ? '켬' : '끔'}
+              {zipProgress ? `만드는 중… ${zipProgress}` : 'A3 보드 한 장 받기'}
             </button>
-
-            {/* Radius Switcher */}
-            <div className="flex items-center border border-neutral-950">
-              {([250, 500, 1000] as const).map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setRadiusMeters(r)}
-                  className={`px-2.5 py-1 font-mono text-xs font-bold ${
-                    radiusMeters === r
-                      ? 'bg-neutral-950 text-white'
-                      : 'bg-white text-neutral-800 hover:bg-neutral-100'
-                  }`}
-                >
-                  {r}m
-                </button>
+            <button onClick={handleDownloadAllZip} disabled={!!zipProgress || !selectedPlates.length} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap">
+              PNG 낱장 ZIP
+            </button>
+            <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress || !selectedPlates.length} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap" title="일러스트레이터에서 편집할 수 있는 벡터">
+              SVG 낱장 ZIP
+            </button>
+          </div>
+          <div className="px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-neutral-500 mr-1">용도</span>
+              <button onClick={() => updateStyle(PANEL_PRESET)} className={`px-2.5 py-1 border border-neutral-950 font-bold ${matchesPreset(plateStyle, PANEL_PRESET) ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`} title="투명 바탕 · 제목 없음 — 패널에서 직접 제목을 앉힐 때">패널용</button>
+              <button onClick={() => updateStyle(REPORT_PRESET)} className={`px-2.5 py-1 border border-neutral-950 font-bold ${matchesPreset(plateStyle, REPORT_PRESET) ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`} title="흰 바탕 · 제목 포함 — 보고서·발표 슬라이드용">보고서용</button>
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-neutral-500 mr-1">비율</span>
+              {(['4:3', '1:1'] as const).map((v) => (
+                <button key={v} onClick={() => setAspect(v)} className={`px-2 py-1 border border-neutral-950 font-mono font-bold ${aspect === v ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{v}</button>
               ))}
             </div>
-
-            {/* Frame Shape Switcher */}
-            <div className="flex items-center border border-neutral-950">
-              <button
-                onClick={() => setFrameShape('circle')}
-                className={`px-3 py-1 text-xs font-bold uppercase ${
-                  frameShape === 'circle'
-                    ? 'bg-neutral-950 text-white'
-                    : 'bg-white text-neutral-800 hover:bg-neutral-100'
-                }`}
-              >
-                원형
-              </button>
-              <button
-                onClick={() => setFrameShape('square')}
-                className={`px-3 py-1 text-xs font-bold uppercase border-l border-neutral-950 ${
-                  frameShape === 'square'
-                    ? 'bg-neutral-950 text-white'
-                    : 'bg-white text-neutral-800 hover:bg-neutral-100'
-                }`}
-              >
-                사각
-              </button>
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-neutral-500 mr-1">범위</span>
+              {([250, 500, 1000] as const).map((r) => (
+                <button key={r} onClick={() => setRadiusMeters(r)} className={`px-2 py-1 border border-neutral-950 font-mono font-bold ${radiusMeters === r ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{r}m</button>
+              ))}
             </div>
-          </div>
-        </div>
-
-        {/* SECTION 02B: 도판 공통 설정 */}
-        <section className="bg-white border border-neutral-950 sticky top-0 z-20 shadow-sm">
-          <div className={`px-3 py-2 flex flex-wrap items-center gap-2 ${showSettings ? 'border-b border-neutral-950' : ''}`}>
-            <button onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings} className="px-3 py-1.5 border border-neutral-950 text-sm font-black hover:bg-neutral-100">
-              {showSettings ? '▲ 도판 설정 닫기' : '▼ 도판 설정'} <span className="font-normal text-neutral-500 text-xs ml-1 hidden sm:inline">색·표식·넣을 요소·해상도</span>
-            </button>
-            {showSettings && (
-              <button onClick={() => setPlateStyle(DEFAULT_PLATE_STYLE)} className="text-xs text-neutral-500 hover:text-neutral-950 underline">기본값으로</button>
-            )}
+            <div className="flex items-center gap-1">
+              <span className="font-bold text-neutral-500 mr-1">틀</span>
+              {([['circle', '원형'], ['square', '사각']] as const).map(([v, l]) => (
+                <button key={v} onClick={() => setFrameShape(v)} className={`px-2 py-1 border border-neutral-950 font-bold ${frameShape === v ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{l}</button>
+              ))}
+            </div>
+            <label className="flex items-center gap-1.5 font-bold cursor-pointer">
+              <input type="checkbox" checked={showUnderlayOnPlates} onChange={(e) => setShowUnderlayOnPlates(e.target.checked)} className="accent-neutral-950" />
+              배경 지도
+            </label>
             <div className="flex-1" />
-            <button onClick={handleDownloadAllZip} disabled={!!zipProgress} className="px-4 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-black whitespace-nowrap">
-              {zipProgress ? `만드는 중… ${zipProgress}` : `PNG 전체 받기 · ${filteredPlates.length}장`}
-            </button>
-            <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-60 text-sm font-black whitespace-nowrap">
-              SVG 전체 받기
+            <button onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings} className="px-2.5 py-1 border border-neutral-950 font-bold hover:bg-neutral-100">
+              {showSettings ? '▲ 세부 설정 닫기' : '▼ 세부 설정'}
             </button>
           </div>
           {showSettings && (
-          <div className="grid grid-cols-1 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-neutral-200 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-neutral-200 text-xs border-t border-neutral-950">
             <div className="p-4 space-y-2">
-              <div className="font-mono text-xs font-bold text-neutral-500">A · 색·바탕</div>
+              <div className="font-bold text-neutral-500">색 · 바탕</div>
               <div className="flex gap-1 flex-wrap">
                 {Object.entries(USE_PALETTES).map(([k, p]) => (
                   <button key={k} onClick={() => updateStyle({ palette: k })} title={p.label} className={`flex items-center gap-1 px-1.5 py-1 border border-neutral-950 font-bold ${plateStyle.palette === k ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>
@@ -603,7 +723,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </div>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-xs font-bold text-neutral-500">B · 대지 표식</div>
+              <div className="font-bold text-neutral-500">대지 표식</div>
               <div className="flex gap-1 flex-wrap">
                 {([['none','없음'],['triangle','▼'],['dot','●'],['cross','＋']] as const).map(([v,l]) => (
                   <button key={v} onClick={() => updateStyle({ siteMarker: v })} className={`px-2.5 py-1 border border-neutral-950 font-bold ${plateStyle.siteMarker === v ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{l}</button>
@@ -616,7 +736,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </label>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-xs font-bold text-neutral-500">C · 도판에 넣기</div>
+              <div className="font-bold text-neutral-500">도판에 넣을 요소</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {([['showTitle','제목'],['showLegend','범례'],['showNorthArrow','방위표'],['showScaleBar','축척 막대']] as const).map(([k,l]) => (
                   <label key={k} className="flex items-center gap-1.5 cursor-pointer font-bold text-neutral-800">
@@ -624,24 +744,49 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                   </label>
                 ))}
               </div>
+              <button onClick={() => setPlateStyle(DEFAULT_PLATE_STYLE)} className="text-neutral-500 hover:text-neutral-950 underline">모두 기본값으로</button>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-xs font-bold text-neutral-500">D · 해상도</div>
-              <div className="flex gap-1">
-                {[1600, 2000, 4000].map((px) => (
-                  <button key={px} onClick={() => setExportPx(px)} className={`px-2 py-1 border border-neutral-950 font-mono font-bold ${exportPx === px ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{px}px</button>
+              <div className="font-bold text-neutral-500">PNG 크기 (300dpi 인쇄 기준)</div>
+              <div className="flex gap-1 flex-wrap">
+                {EXPORT_SIZES.map(({ px, label }) => (
+                  <button key={px} onClick={() => setExportPx(px)} className={`px-2 py-1 border border-neutral-950 font-bold ${exportPx === px ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{label}</button>
                 ))}
               </div>
-              <p className="text-neutral-500">PNG는 고른 해상도로, SVG는 벡터로 ZIP에 담겨요.</p>
+              <p className="text-neutral-500">가로 {exportPx.toLocaleString()}px. SVG는 크기와 상관없이 벡터예요.</p>
             </div>
           </div>
           )}
         </section>
 
+        {/* 분류 */}
+        <div className="flex flex-wrap items-center gap-1">
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              onClick={() => setSelectedCategory(cat.id)}
+              className={`px-3 py-1.5 text-sm font-black border transition-colors ${
+                selectedCategory === cat.id
+                  ? 'bg-neutral-950 text-white border-neutral-950'
+                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-neutral-950'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+          <span className="ml-2 text-xs text-neutral-500">도판을 누르면 패널에 담기거나 빠져요.</span>
+        </div>
+
         {isLoadingRealGis && (
           <div className="bg-amber-50 border border-amber-400 px-4 py-3 text-sm text-amber-900 flex items-center gap-2" role="status">
             <span className="inline-block w-3 h-3 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
             주변 건물·필지·지형 자료를 불러오는 중이에요. 보통 5~10초 걸리고, 끝나면 도판이 실제 자료로 다시 그려집니다.
+          </div>
+        )}
+
+        {selectedCategory === 'PICKED' && selectedPlates.length === 0 && (
+          <div className="bg-white border border-dashed border-neutral-400 p-8 text-center text-sm text-neutral-600">
+            아직 담은 도판이 없어요. <button onClick={() => setSelectedCategory('ALL')} className="font-black underline">전체 보기</button>에서 도판을 눌러 담아 주세요.
           </div>
         )}
 
@@ -660,6 +805,10 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               underlayImage={underlayImgEl}
               showUnderlayMap={showUnderlayOnPlates}
               plateStyle={plateStyle}
+              aspect={aspect}
+              selected={selectedIds.includes(plate.id)}
+              recommended={RECOMMENDED_IDS.includes(plate.id)}
+              onToggleSelect={toggleSelect}
               onOpenInVectorStudio={onOpenPureVectorPlateInStudio}
               onDownloadPlatePng={handleDownloadPlatePng}
               onDownloadPlateSvg={handleDownloadPlateSvg}
@@ -679,10 +828,11 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
         </section>
 
         {/* SECTION 04: OFFICIAL KOREAN DATA SOURCES & STANDARD DATES (자료 출처와 기준일 12종) */}
-        <section className="bg-white border border-neutral-950 p-6 mb-12">
-          <h3 className="text-sm font-black text-neutral-950 mb-3">
-            자료 출처와 기준일
-          </h3>
+        <details className="bg-white border border-neutral-950 p-6 mb-12">
+          <summary className="text-sm font-black text-neutral-950 cursor-pointer">
+            자료 출처와 기준일 (보고서 참고문헌용)
+          </summary>
+          <div className="mt-3" />
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -709,7 +859,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </tbody>
             </table>
           </div>
-        </section>
+        </details>
       </div>
     </div>
   );
