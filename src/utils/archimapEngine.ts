@@ -6,7 +6,7 @@ import {
 } from './realGisFetcher';
 
 /**
- * archiMap + Sitedia Official Korean Analysis & 3D Engine
+ * LCB SITE Official Korean Analysis & 3D Engine
  * - Solar Geometry (춘분/하지/추분/동지 태양궤도, 방위각/고도각, 실시간 건물 그림자)
  * - 17 Environmental Simulation Analyses (바람세기, 태양궤적, 조망, 그림자, 일조시간, 일사량,
  *   열쾌적 UTCI, 천공률 SVF, 경사도, 교통소음, 교통혼잡, 보행권, 홍수위험, 지표면온도, 식생지수, 인구밀도, 수목)
@@ -371,7 +371,7 @@ export const KOREA_OFFICIAL_DATA_SOURCES: OfficialDataSourceRow[] = [
   },
   {
     category: '일조시간 · 개방감(천공률) · 열쾌적 · 바람길',
-    source: 'SITEDIA // ARCHIMAP 물리 엔진 계산(위 건물·지형·기상 자료 기반)',
+    source: 'LCB SITE 물리 엔진 계산(위 건물·지형·기상 자료 기반)',
     standardDate: '실시간 대지 기준',
   },
 ];
@@ -1001,7 +1001,7 @@ export function generateArchiMap3dObj(
   } = { includeTerrain: true, steppedTerrain: false, contourStepM: 2 }
 ): string {
   const lines: string[] = [
-    '# SITEDIA // ARCHIMAP 3D SITE MODEL (.OBJ)',
+    '# LCB SITE 3D SITE MODEL (.OBJ)',
     `# Coordinate Center: ${gis.lat.toFixed(6)}N, ${gis.lng.toFixed(6)}E`,
     '# Units: Meters (m), Y-Up / Z-Forward',
     '# Fully compatible with Rhino (.3dm via Import), SketchUp (.skp via Import OBJ), Blender, AutoCAD',
@@ -1476,12 +1476,12 @@ export function generateSketchUpRubyScript(
 
   const scriptParts: string[] = [
     '# =========================================================',
-    '# SITEDIA // ARCHIMAP SKETCHUP AUTO-MODEL GENERATOR (.RB)',
+    '# LCB SITE SKETCHUP AUTO-MODEL GENERATOR (.RB)',
     `# Project Site: ${gis.lat.toFixed(5)}N, ${gis.lng.toFixed(5)}E`,
     '# How to run: Open SketchUp -> Window -> Ruby Console -> paste or load this file',
     '# =========================================================',
     'model = Sketchup.active_model',
-    'model.start_operation("Build Sitedia 3D Site Model", true)',
+    'model.start_operation("Build LCB SITE 3D Site Model", true)',
     'entities = model.active_entities',
     'layers = model.layers',
     'layer_bldg = layers.add("01_CONTEXT_BUILDINGS")',
@@ -1571,7 +1571,7 @@ export function generateSketchUpRubyScript(
   scriptParts.push(
     '',
     'model.commit_operation',
-    'UI.messagebox("SITEDIA 대지 모델링이 성공적으로 생성되었습니다!")'
+    'UI.messagebox("LCB SITE 대지 모델링이 성공적으로 생성되었습니다!")'
   );
 
   return scriptParts.join('\n');
@@ -1585,7 +1585,7 @@ export function generateArchiMap3dStl(
   scaleDenominator: 500 | 1000 | 2000 = 1000,
   baseThicknessMm = 3
 ): string {
-  const lines: string[] = ['solid SITEDIA_ARCHIMAP_MODEL'];
+  const lines: string[] = ['solid LCB_SITE_MODEL'];
   const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
   const mToMm = 1000 / scaleDenominator;
   const minElev = gis.elevation.minElevM;
@@ -1689,7 +1689,7 @@ export function generateArchiMap3dStl(
     addBoxOrPrism(ptsMm, z0, z1);
   });
 
-  lines.push('endsolid SITEDIA_ARCHIMAP_MODEL');
+  lines.push('endsolid LCB_SITE_MODEL');
   return lines.join('\n');
 }
 
@@ -1720,7 +1720,7 @@ export function generateLaserCuttingSvg(
     `  <!-- LASER CUTTING SPECIFICATION: RED(#ff0000)=CUT, BLUE(#0000ff)=ENGRAVE ROADS, GREEN(#00aa00)=BUILDING SLOTS -->`,
     `  <rect x="0" y="0" width="${sheetW}" height="${sheetH}" fill="#ffffff" stroke="#000000" stroke-width="1"/>`,
     `  <g id="00_SHEET_HEADER" font-family="monospace" font-size="11" fill="#000000">`,
-    `    <text x="24" y="28" font-weight="bold">SITEDIA // LASERFI-ARCHIMAP CONTOUR &amp; MASSING CUT SHEET</text>`,
+    `    <text x="24" y="28" font-weight="bold">LCB SITE CONTOUR &amp; MASSING CUT SHEET</text>`,
     `    <text x="24" y="44">SCALE 1:${options.scaleDenominator} | MATERIAL ${options.materialThicknessMm}T | CONTOUR INTERVAL ${options.contourStepMeters}m | TOTAL ${numLayers} LAYERS</text>`,
     `  </g>`,
   ];

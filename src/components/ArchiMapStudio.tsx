@@ -1699,7 +1699,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     bctx.fillStyle = '#ffffff';
     bctx.font = '900 30px monospace';
     bctx.fillText(
-      'SITEDIA // ARCHIMAP — A3 COMPREHENSIVE SITE & 3D MASSING DOSSIER',
+      'LCB SITE — A3 COMPREHENSIVE SITE & 3D MASSING DOSSIER',
       80,
       90
     );
@@ -1941,7 +1941,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
     const a = document.createElement('a');
     a.href = board.toDataURL('image/png');
-    a.download = `SITEDIA_A3_PRESENTATION_BOARD_${radiusMeters}m.png`;
+    a.download = `LCB-SITE_A3_BOARD_${radiusMeters}m.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

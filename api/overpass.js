@@ -24,7 +24,7 @@ export default async function handler(req, res) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          'User-Agent': 'site-diagram-tool/1.0 (+https://site-diagram-tool.vercel.app)',
+          'User-Agent': 'lcb-site/1.0 (+https://lcb-site.vercel.app)',
           Accept: 'application/json',
         },
         body,

@@ -92,15 +92,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center h-full min-w-0 flex-1">
         {/* Stark Black Brand Block */}
         <div className="flex items-center gap-3 pr-3 md:pr-5 border-r border-neutral-950 h-full shrink-0">
-          <div className="w-7 h-7 bg-neutral-950 text-white flex items-center justify-center font-mono font-black text-xs tracking-tighter">
-            SD
+          <div className="h-7 px-1.5 bg-neutral-950 text-white flex items-center justify-center font-mono font-black text-xs tracking-tighter">
+            LCB
           </div>
           <div className="hidden md:block">
             <div className="font-black text-xs tracking-[0.14em] uppercase text-neutral-950 leading-none">
-              SITEDIA // ARCH
+              LCB SITE
             </div>
             <div className="font-mono text-[10px] text-neutral-500 mt-0.5 leading-none">
-              URBAN ANALYSIS SYSTEM
+              건축 대지 분석
             </div>
           </div>
         </div>

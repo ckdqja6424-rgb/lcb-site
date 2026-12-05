@@ -359,7 +359,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const out = await zip.generateAsync({ type: 'blob' });
     const url = URL.createObjectURL(out);
     const link = document.createElement('a');
-    link.download = `sitedia-plates-svg-${radiusMeters}m.zip`;
+    link.download = `lcb-site-plates-svg-${radiusMeters}m.zip`;
     link.href = url;
     document.body.appendChild(link);
     link.click();
@@ -384,7 +384,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const out = await zip.generateAsync({ type: 'blob' });
     const url = URL.createObjectURL(out);
     const link = document.createElement('a');
-    link.download = `sitedia-plates-${radiusMeters}m.zip`;
+    link.download = `lcb-site-plates-${radiusMeters}m.zip`;
     link.href = url;
     document.body.appendChild(link);
     link.click();
