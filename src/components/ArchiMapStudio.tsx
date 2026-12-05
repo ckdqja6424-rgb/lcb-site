@@ -187,6 +187,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
   // New Proposed Design Mass Simulation (신축 계획 매스 볼륨 시뮬레이션)
   const [enableNewMass, setEnableNewMass] = useState<boolean>(true);
+  const [showLegalEnvelope, setShowLegalEnvelope] = useState<boolean>(true);
   const [newMassFloors, setNewMassFloors] = useState<number>(7);
   const [newMassHeightM, setNewMassHeightM] = useState<number>(24.5);
   const [newMassSetbackRatio, setNewMassSetbackRatio] = useState<number>(0.15); // 이격거리 비율
@@ -407,7 +408,16 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     const northSetbackRequiredM =
       newMassHeightM <= 10 ? 1.5 : +(newMassHeightM * 0.5).toFixed(1);
 
+    // 법규 최대 볼륨: 대지 면적 × 최대 용적률 ÷ (최대 건폐율 바닥) → 층수, 층고 3.5m 가정
+    const envMaxFloors =
+      legalMaxBcr && legalMaxFar ? Math.max(1, Math.floor(legalMaxFar / legalMaxBcr)) : null;
+    const envMaxGfa = legalMaxFar ? Math.round((siteArea * legalMaxFar) / 100) : null;
+    const envAppliesSunCut = /전용주거|일반주거/.test(zName);
+
     return {
+      envMaxFloors,
+      envMaxGfa,
+      envAppliesSunCut,
       siteArea,
       footprintSqm,
       gfaSqm,
@@ -1299,6 +1309,97 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       }
     }
 
+    // 8-C. 법규 최대 볼륨 엔벨로프 (건폐율 바닥 × 용적률 층수, 정북 일조사선으로 깎음)
+    if (
+      showLegalEnvelope &&
+      viewMode !== '2d' &&
+      activeTargetSite.polygon.length >= 3 &&
+      newMassMetrics.envMaxFloors &&
+      newMassMetrics.legalMaxBcr
+    ) {
+      const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
+      const ox = activeTargetSite.offset.x;
+      const oy = activeTargetSite.offset.y;
+      // 최대 건폐율만큼 대지를 축소한 바닥 (면적비 → 선형비)
+      const k = Math.sqrt(newMassMetrics.legalMaxBcr / 100);
+      const base = activeTargetSite.polygon.map((pt) => ({ x: pt.x * k, y: pt.y * k }));
+      const northY = Math.min(...activeTargetSite.polygon.map((pt) => pt.y)); // 북쪽 경계 (화면 위)
+      // 반평면 y >= limit 으로 다각형 자르기 (Sutherland–Hodgman)
+      const clipSouth = (poly: { x: number; y: number }[], limit: number) => {
+        const out: { x: number; y: number }[] = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % poly.length];
+          const ain = a.y >= limit;
+          const bin = b.y >= limit;
+          if (ain) out.push(a);
+          if (ain !== bin) {
+            const t = (limit - a.y) / (b.y - a.y);
+            out.push({ x: a.x + (b.x - a.x) * t, y: limit });
+          }
+        }
+        return out;
+      };
+      const floors = newMassMetrics.envMaxFloors;
+      const fh = 3.5;
+      const levels: { z: number; poly: { x: number; y: number }[] }[] = [];
+      for (let f = 0; f <= floors; f++) {
+        const z = f * fh;
+        let poly = base;
+        if (newMassMetrics.envAppliesSunCut) {
+          // 건축법 시행령 86조: 높이 10m 이하 1.5m, 초과 부분은 높이의 1/2 이상 정북 이격
+          const zTop = Math.min(z + fh, floors * fh);
+          const d = zTop <= 10 ? 1.5 : zTop / 2;
+          poly = clipSouth(base, northY + d * pxPerM);
+        }
+        if (poly.length < 3) break;
+        levels.push({ z, poly });
+      }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.85)';
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.06)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 3]);
+      levels.forEach(({ z, poly }, i) => {
+        const next = levels[i + 1];
+        // 층 윤곽
+        ctx.beginPath();
+        poly.forEach((pt, j) => {
+          const pp = projectPt(ox + pt.x, oy + pt.y, z + 0.5);
+          if (j === 0) ctx.moveTo(pp.sx, pp.sy);
+          else ctx.lineTo(pp.sx, pp.sy);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // 수직 모서리 (다음 층까지)
+        if (next) {
+          poly.forEach((pt) => {
+            const a = projectPt(ox + pt.x, oy + pt.y, z + 0.5);
+            const b = projectPt(ox + pt.x, oy + pt.y, next.z + 0.5);
+            ctx.beginPath();
+            ctx.moveTo(a.sx, a.sy);
+            ctx.lineTo(b.sx, b.sy);
+            ctx.stroke();
+          });
+        }
+      });
+      ctx.setLineDash([]);
+      const top = levels[levels.length - 1];
+      if (top) {
+        const lp = projectPt(ox, oy, top.z + 4);
+        ctx.fillStyle = '#1d4ed8';
+        ctx.font = 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `법규 최대 볼륨 ≈ ${levels.length - 1}F · ${Math.round(top.z)}m`,
+          lp.sx,
+          lp.sy - 4
+        );
+      }
+      ctx.restore();
+    }
+
     // 9. Solar Orbit & Analemma Overlay (when `env_sun` is active or `periodMode` is inspected)
     if (activeEnvId === 'env_sun') {
       const domeR = 285;
@@ -1471,6 +1572,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     activeTargetSite,
     combinedParcels,
     newMassMetrics,
+    showLegalEnvelope,
     stylePreset,
     showUnderlay,
     underlayImg,
@@ -2391,6 +2493,34 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     {newMassMetrics.zoningName
                       ? `${newMassMetrics.zoningName} 기준 국토계획법 시행령 최대값입니다. 실제 상한은 지자체 조례·지구단위계획으로 더 낮을 수 있어요.`
                       : '대지 용도지역을 알 수 없어 법정 한도를 표시하지 않습니다.'}
+                  </div>
+                  <div className="border-t border-neutral-800 pt-1 space-y-1">
+                    <label className="flex items-center justify-between text-[11px] cursor-pointer">
+                      <span className="text-neutral-400">법규 최대 볼륨 (파란 점선)</span>
+                      <input
+                        type="checkbox"
+                        checked={showLegalEnvelope}
+                        onChange={(e) => setShowLegalEnvelope(e.target.checked)}
+                        className="accent-blue-500"
+                      />
+                    </label>
+                    {newMassMetrics.envMaxFloors ? (
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-neutral-400">최대 연면적 · 층수</span>
+                        <span className="font-mono font-bold text-blue-300">
+                          {newMassMetrics.envMaxGfa?.toLocaleString()}㎡ · 약 {newMassMetrics.envMaxFloors}F
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="text-[10px] leading-snug text-neutral-500">
+                      {newMassMetrics.envMaxFloors
+                        ? `최대 건폐율로 줄인 바닥을 층고 3.5m로 용적률 한도까지 쌓은 개략 볼륨입니다.${
+                            newMassMetrics.envAppliesSunCut
+                              ? ' 주거지역이라 정북 일조사선(10m 이하 1.5m, 초과 시 높이의 1/2)으로 깎았습니다.'
+                              : ''
+                          } 도로사선·조례·지구단위계획은 반영하지 않았어요.`
+                        : '용도지역을 알 수 없어 최대 볼륨을 그리지 않습니다.'}
+                    </div>
                   </div>
                   <div className="flex justify-between border-t border-neutral-800 pt-1">
                     <span className="text-neutral-400">정북방향 법정이격</span>
