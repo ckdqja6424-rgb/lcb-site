@@ -1556,16 +1556,13 @@ async function fetchOverpassElementsInBbox(
     5
   )}];(way["building"];way["highway"];way["leisure"="park"];way["landuse"="grass"];way["landuse"="forest"];way["natural"="water"];way["waterway"];node["railway"="station"];node["railway"="subway_entrance"];node["highway"="bus_stop"];node["amenity"];node["shop"];node["tourism"];);out body geom;`;
 
-  const endpoints = [
-    'https://overpass.kumi.systems/api/interpreter',
-    'https://overpass-api.de/api/interpreter',
-    '/overpass-api/api/interpreter',
-  ];
+  // 같은 출처 프록시(배포: Vercel 함수, 개발: Vite 프록시)를 먼저 쓴다
+  const endpoints = ['/overpass-api/api/interpreter'];
 
   for (const ep of endpoints) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5500);
+      const timer = setTimeout(() => controller.abort(), 25000);
       const resp = await fetch(ep, {
         method: 'POST',
         headers: {

@@ -1,12 +1,17 @@
 {
   "rewrites": [
     {
-      "source": "/vworld-api/:path*",
-      "destination": "https://api.vworld.kr/:path*"
+      "source": "/overpass-api/api/interpreter",
+      "destination": "/api/overpass"
     },
     {
-      "source": "/overpass-api/:path*",
-      "destination": "https://overpass-api.de/:path*"
+      "source": "/vworld-api/:path*",
+      "destination": "https://api.vworld.kr/:path*"
     }
-  ]
+  ],
+  "functions": {
+    "api/overpass.js": {
+      "maxDuration": 30
+    }
+  }
 }
