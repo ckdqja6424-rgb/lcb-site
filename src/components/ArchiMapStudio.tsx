@@ -388,28 +388,20 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     const bcrPercent = +((footprintSqm / siteArea) * 100).toFixed(1);
     const farPercent = +((gfaSqm / siteArea) * 100).toFixed(1);
 
-    const zName = gis.targetZoningName || '제2종일반주거지역';
-    let legalMaxBcr = 60;
-    let legalMaxFar = 200;
-    if (zName.includes('상업')) {
-      legalMaxBcr = 80;
-      legalMaxFar = 800;
-    } else if (zName.includes('준주거')) {
-      legalMaxBcr = 70;
-      legalMaxFar = 400;
-    } else if (zName.includes('준공업') || zName.includes('공업')) {
-      legalMaxBcr = 70;
-      legalMaxFar = 400;
-    } else if (zName.includes('제3종')) {
-      legalMaxBcr = 50;
-      legalMaxFar = 250;
-    } else if (zName.includes('제1종')) {
-      legalMaxBcr = 60;
-      legalMaxFar = 150;
-    } else if (zName.includes('녹지')) {
-      legalMaxBcr = 20;
-      legalMaxFar = 100;
-    }
+    // 국토계획법 시행령 제84·85조의 용도지역별 '최대' 한도. 실제 상한은 지자체 조례·지구단위계획으로
+    // 이보다 낮은 경우가 많으므로 판정이 아니라 참고값으로만 보여 준다. 용도지역을 모르면 비워 둔다.
+    const zName = gis.targetZoningName || '';
+    const LEGAL_MAX: [RegExp, number, number][] = [
+      [/제1종전용주거/, 50, 100], [/제2종전용주거/, 50, 150],
+      [/제1종일반주거/, 60, 200], [/제2종일반주거/, 60, 250], [/제3종일반주거/, 50, 300],
+      [/준주거/, 70, 500],
+      [/중심상업/, 90, 1500], [/일반상업/, 80, 1300], [/근린상업/, 70, 900], [/유통상업/, 80, 1100],
+      [/전용공업/, 70, 300], [/일반공업/, 70, 350], [/준공업/, 70, 400],
+      [/보전녹지/, 20, 80], [/생산녹지/, 20, 100], [/자연녹지/, 20, 100],
+    ];
+    const hit = LEGAL_MAX.find(([re]) => re.test(zName));
+    const legalMaxBcr: number | null = hit ? hit[1] : null;
+    const legalMaxFar: number | null = hit ? hit[2] : null;
 
     // 정북방향 일조권 사선제한 이격거리 (높이 10m 이하 1.5m, 10m 초과 높이의 1/2)
     const northSetbackRequiredM =
@@ -423,8 +415,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       farPercent,
       legalMaxBcr,
       legalMaxFar,
-      isBcrOk: bcrPercent <= legalMaxBcr,
-      isFarOk: farPercent <= legalMaxFar,
+      zoningName: zName,
+      isBcrOk: legalMaxBcr == null ? null : bcrPercent <= legalMaxBcr,
+      isFarOk: legalMaxFar == null ? null : farPercent <= legalMaxFar,
       northSetbackRequiredM,
     };
   }, [activeTargetSite, newMassSetbackRatio, newMassFloors, newMassHeightM, gis.targetZoningName]);
@@ -1714,7 +1707,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     bctx.font = 'bold 17px sans-serif';
     bctx.fillText(
       `TARGET SITE: ${address} (${activeTargetSite.jibunLabel})  |  ZONING: ${
-        gis.targetZoningName
+        gis.targetZoningName ?? '미상'
       }  |  SITE AREA: ${activeTargetSite.areaSqm.toLocaleString()}㎡  |  RADIUS: R=${radiusMeters}m`,
       80,
       126
@@ -1823,7 +1816,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           activeTargetSite.parcelCount
         }필지)`,
       ],
-      ['법정 용도지역 (Zoning)', `${gis.targetZoningName}`],
+      ['법정 용도지역 (Zoning)', gis.targetZoningName ?? '미상'],
       [
         '계획 건축면적 (Footprint)',
         `${newMassMetrics.footprintSqm.toLocaleString()} ㎡`,
@@ -1834,14 +1827,14 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       ],
       [
         '계획 건폐율 (BCR Check)',
-        `${newMassMetrics.bcrPercent}% (법정 상한 ${newMassMetrics.legalMaxBcr}% 이하 · ${
-          newMassMetrics.isBcrOk ? '적합 PASS' : '초과 OVER'
+        `${newMassMetrics.bcrPercent}% (국토계획법 최대 ${newMassMetrics.legalMaxBcr ?? '—'}% · ${
+          newMassMetrics.isBcrOk == null ? '용도지역 미상' : newMassMetrics.isBcrOk ? '최대 이내' : '최대 초과'
         })`,
       ],
       [
         '계획 용적률 (FAR Check)',
-        `${newMassMetrics.farPercent}% (법정 상한 ${newMassMetrics.legalMaxFar}% 이하 · ${
-          newMassMetrics.isFarOk ? '적합 PASS' : '초과 OVER'
+        `${newMassMetrics.farPercent}% (국토계획법 최대 ${newMassMetrics.legalMaxFar ?? '—'}% · ${
+          newMassMetrics.isFarOk == null ? '용도지역 미상' : newMassMetrics.isFarOk ? '최대 이내' : '최대 초과'
         })`,
       ],
       [
@@ -2362,33 +2355,42 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">
-                      계획 건폐율 (상한 {newMassMetrics.legalMaxBcr}%)
+                      계획 건폐율 (법 최대 {newMassMetrics.legalMaxBcr ?? '—'}%)
                     </span>
                     <span
                       className={`font-mono font-black ${
-                        newMassMetrics.isBcrOk
+                        newMassMetrics.isBcrOk == null
+                          ? 'text-neutral-300'
+                          : newMassMetrics.isBcrOk
                           ? 'text-emerald-400'
-                          : 'text-red-400'
+                          : 'text-amber-400'
                       }`}
                     >
                       {newMassMetrics.bcrPercent}%{' '}
-                      {newMassMetrics.isBcrOk ? '✓적합' : '⚠초과'}
+                      {newMassMetrics.isBcrOk == null ? '' : newMassMetrics.isBcrOk ? '이내' : '초과'}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">
-                      계획 용적률 (상한 {newMassMetrics.legalMaxFar}%)
+                      계획 용적률 (법 최대 {newMassMetrics.legalMaxFar ?? '—'}%)
                     </span>
                     <span
                       className={`font-mono font-black ${
-                        newMassMetrics.isFarOk
+                        newMassMetrics.isFarOk == null
+                          ? 'text-neutral-300'
+                          : newMassMetrics.isFarOk
                           ? 'text-emerald-400'
-                          : 'text-red-400'
+                          : 'text-amber-400'
                       }`}
                     >
                       {newMassMetrics.farPercent}%{' '}
-                      {newMassMetrics.isFarOk ? '✓적합' : '⚠초과'}
+                      {newMassMetrics.isFarOk == null ? '' : newMassMetrics.isFarOk ? '이내' : '초과'}
                     </span>
+                  </div>
+                  <div className="text-[10px] leading-snug text-neutral-500">
+                    {newMassMetrics.zoningName
+                      ? `${newMassMetrics.zoningName} 기준 국토계획법 시행령 최대값입니다. 실제 상한은 지자체 조례·지구단위계획으로 더 낮을 수 있어요.`
+                      : '대지 용도지역을 알 수 없어 법정 한도를 표시하지 않습니다.'}
                   </div>
                   <div className="flex justify-between border-t border-neutral-800 pt-1">
                     <span className="text-neutral-400">정북방향 법정이격</span>
@@ -2794,7 +2796,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           법정 용도지역
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          {selectedParcel.zoningName || gis.targetZoningName}
+                          {selectedParcel.zoningName || gis.targetZoningName || '미상'}
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800">
@@ -3341,7 +3343,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     <div className="flex justify-between border-b border-neutral-800 pb-1">
                       <span className="text-neutral-400">주용도지역</span>
                       <span className="font-bold text-white">
-                        {gis.targetZoningName}
+                        {gis.targetZoningName ?? '미상'}
                       </span>
                     </div>
                     <div className="flex justify-between border-b border-neutral-800 pb-1">

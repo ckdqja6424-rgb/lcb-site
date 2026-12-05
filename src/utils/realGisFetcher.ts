@@ -2436,7 +2436,7 @@ export async function fetchRealSiteGisData(
         targetJibun: cand?.jibun,
         targetPnu: cand?.pnu,
         targetJimokName: cand?.jimokName || '대 (대지)',
-        targetZoningName: cand?.zoningName || centerZone?.uname || '제2종일반주거지역',
+        targetZoningName: cand?.zoningName || centerZone?.uname || undefined,
         targetOfficialPricePerSqm: cand?.officialPricePerSqm,
         targetGosiYear: cand?.gosiYear || '2026',
         targetLandUseSituation: cand?.landUseSituation,
