@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArchiEnvAnalysisId,
   ARCHIMAP_17_ENV_ANALYSES,
+  ARCHIMAP_HONEST_ENV_IDS,
   KOREA_OFFICIAL_DATA_SOURCES,
   computeBuildingShadowOffset,
   computeEnvironmentalAnalysisGrid,
@@ -73,10 +74,22 @@ interface StylePreset {
   contourColor: string;
 }
 
+const BLDG_MODE_LABELS: Record<string, string> = {
+  b_use: '용도',
+  b_levels: '층수',
+  b_height: '높이',
+  b_year: '준공연도',
+  b_far: '용적률',
+  b_bcr: '건폐율',
+  b_flats: '세대수',
+  b_footprint: '건축면적',
+  style: '단색',
+};
+
 const ARCHIMAP_STYLE_PRESETS: StylePreset[] = [
   {
     id: 'arch-paper',
-    name: '01 ARCH PAPER (화이트 도면)',
+    name: '01 흰도면 (화이트 도면)',
     bg: '#f4f4f1',
     areaBg: '#ffffff',
     roadFill: '#e5e7eb',
@@ -92,7 +105,7 @@ const ARCHIMAP_STYLE_PRESETS: StylePreset[] = [
   },
   {
     id: 'masslabs-dark',
-    name: '02 MASSLABS DARK (다크 네이비)',
+    name: '02 다크 (다크 네이비)',
     bg: '#0f172a',
     areaBg: '#1e293b',
     roadFill: '#334155',
@@ -108,7 +121,7 @@ const ARCHIMAP_STYLE_PRESETS: StylePreset[] = [
   },
   {
     id: 'oma-competition',
-    name: '03 OMA COMPETITION (크림·레드)',
+    name: '03 크림 (크림·레드)',
     bg: '#efeadd',
     areaBg: '#fbf8f1',
     roadFill: '#ded6c6',
@@ -124,7 +137,7 @@ const ARCHIMAP_STYLE_PRESETS: StylePreset[] = [
   },
   {
     id: 'blueprint-cad',
-    name: '04 BLUEPRINT CAD (청사진)',
+    name: '04 청사진 (청사진)',
     bg: '#0a2540',
     areaBg: '#0d3154',
     roadFill: '#154370',
@@ -178,7 +191,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
   // 2D / 3D View & Camera
   const [viewMode, setViewMode] = useState<'2d' | '3d-iso' | '3d-explode'>(
-    '2d'
+    '3d-iso'
   );
   const [camYawDeg, setCamYawDeg] = useState<number>(38);
   const [camPitchDeg, setCamPitchDeg] = useState<number>(54);
@@ -310,7 +323,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         avgPrice:
           gis.targetOfficialPricePerSqm ||
           selectedParcel?.officialPricePerSqm ||
-          4850000,
+          0,
         parcelCount: 1,
       };
     }
@@ -325,7 +338,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     combinedParcels.forEach((p) => {
       totalArea += p.areaSqm || 200;
       weightedPriceSum +=
-        (p.officialPricePerSqm || 4500000) * (p.areaSqm || 200);
+        (p.officialPricePerSqm || 0) * (p.areaSqm || 0);
       p.points.forEach((pt) => {
         const wx = p.x + pt.x;
         const wy = p.y + pt.y;
@@ -342,7 +355,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         offset: gis.targetParcelOffset,
         areaSqm: gis.targetSiteAreaSqm,
         jibunLabel: gis.targetJibun || '대상지',
-        avgPrice: 4850000,
+        avgPrice: 0,
         parcelCount: 1,
       };
     }
@@ -463,10 +476,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     const bldgs = gis.buildings;
     const totalBldgs = bldgs.length;
     const useCounts: Record<string, number> = {
-      주거시설: 0,
-      상업·업무: 0,
-      산업·지산: 0,
-      공공·문화·교육: 0,
+      주거: 0,
+      '상업·근생': 0,
+      '업무·산업': 0,
+      '공공·문화': 0,
+      미상: 0,
     };
     const floorBins = { '1~2F': 0, '3~5F': 0, '6~10F': 0, '11F+': 0 };
     const yearBins = {
@@ -485,10 +499,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     let sumHouseholds = 0;
 
     bldgs.forEach((b) => {
-      if (b.useCategory === 'residential') useCounts['주거시설']++;
-      else if (b.useCategory === 'commercial') useCounts['상업·업무']++;
-      else if (b.useCategory === 'industrial') useCounts['산업·지산']++;
-      else useCounts['공공·문화·교육']++;
+      if (b.useIdx === 0) useCounts['주거']++;
+      else if (b.useIdx === 1) useCounts['상업·근생']++;
+      else if (b.useIdx === 2) useCounts['업무·산업']++;
+      else if (b.useIdx === 3) useCounts['공공·문화']++;
+      else useCounts['미상']++;
 
       if (b.floors <= 2) floorBins['1~2F']++;
       else if (b.floors <= 5) floorBins['3~5F']++;
@@ -512,13 +527,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       sumHouseholds += b.dwellingUnits || 0;
     });
 
+    const priced = gis.parcels.filter((p) => (p.officialPricePerSqm || 0) > 0);
     const avgPrice =
-      gis.parcels.length > 0
-        ? Math.round(
-            gis.parcels.reduce((a, p) => a + (p.officialPricePerSqm || 0), 0) /
-              gis.parcels.length
-          )
-        : 4850000;
+      priced.length > 0
+        ? Math.round(priced.reduce((a, p) => a + (p.officialPricePerSqm || 0), 0) / priced.length)
+        : 0;
 
     return {
       totalBldgs,
@@ -541,10 +554,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       case 'style':
         return stylePreset.bldgFill;
       case 'b_use':
-        if (b.useCategory === 'residential') return '#fde047';
-        if (b.useCategory === 'commercial') return '#f87171';
-        if (b.useCategory === 'industrial') return '#a855f7';
-        return '#38bdf8';
+        if (b.useIdx === 0) return '#fde047';
+        if (b.useIdx === 1) return '#f87171';
+        if (b.useIdx === 2) return '#a855f7';
+        if (b.useIdx === 3) return '#38bdf8';
+        return '#d4d4d4';
       case 'b_levels':
         if (b.floors <= 2) return '#bae6fd';
         if (b.floors <= 5) return '#38bdf8';
@@ -566,14 +580,16 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         return '#22c55e';
       }
       case 'b_far': {
-        const far = b.farPercent || b.floors * 55;
+        const far = b.farPercent;
+        if (!far) return '#e5e5e5';
         if (far < 150) return '#e0e7ff';
         if (far < 300) return '#818cf8';
         if (far < 500) return '#4f46e5';
         return '#312e81';
       }
       case 'b_bcr': {
-        const bcr = b.bcrPercent || 55;
+        const bcr = b.bcrPercent;
+        if (!bcr) return '#e5e5e5';
         if (bcr < 40) return '#fef3c7';
         if (bcr < 60) return '#fbbf24';
         if (bcr < 75) return '#d97706';
@@ -1945,9 +1961,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       ],
       [
         '2026 평균 개별공시지가',
-        `${activeTargetSite.avgPrice.toLocaleString()} 원/㎡ (추정 토지가액 ${Math.round(
-          (activeTargetSite.areaSqm * activeTargetSite.avgPrice) / 100000000
-        ).toLocaleString()}억 원)`,
+        activeTargetSite.avgPrice > 0
+          ? `${activeTargetSite.avgPrice.toLocaleString()} 원/㎡ (공시지가 × 면적 ${(
+              (activeTargetSite.areaSqm * activeTargetSite.avgPrice) / 100000000
+            ).toFixed(1)}억 원)`
+          : '자료 없음',
       ],
     ];
 
@@ -2085,9 +2103,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       {/* TOP ARCHIMAP BAR (STYLE | SOURCE | 2D/3D | EXPORT 2D | 3D MODELING) */}
       <div className="h-11 bg-neutral-900 border-b border-neutral-800 px-4 flex items-center justify-between text-xs">
         <div className="flex items-center gap-3">
-          <span className="font-mono font-black text-white tracking-wider px-2 py-0.5 bg-red-600 text-[11px]">
-            archiMap · KOREA GIS
-          </span>
+          <span className="text-neutral-400 text-[11px] font-bold">스타일</span>
 
           {/* Style Preset Selector */}
           <div className="flex items-center gap-1 bg-neutral-800 p-0.5 border border-neutral-700">
@@ -2110,7 +2126,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             onClick={() => setShowSourceModal(true)}
             className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-bold text-amber-300"
           >
-            자료 출처와 기준일
+            자료 출처
           </button>
 
           <button
@@ -2121,7 +2137,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 : 'bg-neutral-800 border-neutral-700 text-neutral-300'
             }`}
           >
-            VWorld 항공사진 {showUnderlay ? 'ON' : 'OFF'}
+            항공사진 {showUnderlay ? '켬' : '끔'}
           </button>
         </div>
 
@@ -2159,7 +2175,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              3D 분해
+              층 분해
             </button>
           </div>
 
@@ -2168,28 +2184,28 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-bold text-emerald-300"
             title="현재 2D/3D 뷰를 일러스트레이터 레이어 분리 벡터(.SVG)로 추출"
           >
-            벡터 (.SVG)
+            그림 SVG
           </button>
           <button
             onClick={handleDownloadA3PresentationBoard}
             className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black"
             title="A3 건축 종합 분석 프레젠테이션 보드(.PNG) 원클릭 출력"
           >
-            A3 분석보드
+            A3 보드
           </button>
           <button
             onClick={handleDownloadRhino3dDxf}
             className="px-2.5 py-1 bg-amber-500/90 hover:bg-amber-400 text-neutral-950 text-[11px] font-black"
             title="라이노·스케치업·캐드에서 가져오기(Import) 가능한 3D DXF"
           >
-            3D DXF (라이노·스케치업)
+            3D 모델 DXF
           </button>
           <button
             onClick={handleDownload3dObj}
             className="px-2.5 py-1 bg-white hover:bg-neutral-200 text-neutral-950 text-[11px] font-black"
             title="Rhino / SketchUp / Blender 공용 3D OBJ"
           >
-            3D (.OBJ)
+            3D 모델 OBJ
           </button>
         </div>
       </div>
@@ -2227,6 +2243,14 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           </div>
 
+          {/* 처음 쓰는 사람을 위한 안내 */}
+          <div className="p-2.5 border border-neutral-700 text-[11px] leading-relaxed text-neutral-300 space-y-0.5">
+            <div className="font-black text-white mb-1">이 화면에서 할 수 있는 것</div>
+            <div>① 가운데 3D를 드래그해 돌려 보기 · 건물·필지 정보는 위쪽 <b className="text-white">2D 평면</b>에서 눌러 확인</div>
+            <div>② 아래 <b className="text-white">계획 매스</b>로 층수를 바꿔 법규 최대 볼륨과 비교</div>
+            <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 그림자·일조시간 켜기</div>
+            <div>④ 위쪽 버튼으로 3D 모델(DXF·OBJ)이나 그림(SVG) 받기</div>
+          </div>
           {/* 01. AREA */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
@@ -2267,90 +2291,6 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   R={r}m
                 </button>
               ))}
-            </div>
-          </div>
-
-          {/* 02. DATE · TIME (Solar & Shadow Controller) */}
-          <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                날짜 · 시각 (태양 위치·그림자)
-              </span>
-              <span className="font-mono text-[10px] text-amber-400 font-bold">
-                고도 {solarPos.altitudeDeg}° / 방위 {solarPos.azimuthDeg}°
-              </span>
-            </div>
-
-            {/* 기간: 연간 / 월별 / 일별 */}
-            <div className="grid grid-cols-3 gap-1">
-              {(
-                [
-                  { id: 'year', label: '연간' },
-                  { id: 'month', label: '월별' },
-                  { id: 'day', label: '일별' },
-                ] as const
-              ).map((pm) => (
-                <button
-                  key={pm.id}
-                  onClick={() => setPeriodMode(pm.id)}
-                  className={`py-1 text-[11px] font-bold border ${
-                    periodMode === pm.id
-                      ? 'bg-white text-neutral-950 border-white'
-                      : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                  }`}
-                >
-                  {pm.label}
-                </button>
-              ))}
-            </div>
-
-            {/* 계절: 춘분 / 하지 / 추분 / 동지 */}
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  { id: 'spring', label: '춘분', m: 3, d: 21 },
-                  { id: 'summer', label: '하지', m: 6, d: 21 },
-                  { id: 'autumn', label: '추분', m: 9, d: 23 },
-                  { id: 'winter', label: '동지', m: 12, d: 22 },
-                ] as const
-              ).map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => {
-                    setSeasonPreset(s.id);
-                    setSolarMonth(s.m);
-                    setSolarDay(s.d);
-                  }}
-                  className={`py-1 text-[11px] font-bold border ${
-                    seasonPreset === s.id
-                      ? 'bg-amber-400 text-neutral-950 border-amber-300'
-                      : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-
-            {/* 시각 (태양시) Slider */}
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span className="text-neutral-400">
-                  날짜: {solarMonth}월 {solarDay}일
-                </span>
-                <span className="font-mono font-bold text-white">
-                  태양시 {formatSolarTime(solarHour)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={5}
-                max={20}
-                step={0.25}
-                value={solarHour}
-                onChange={(e) => setSolarHour(parseFloat(e.target.value))}
-                className="w-full accent-amber-400 cursor-pointer"
-              />
             </div>
           </div>
 
@@ -2536,20 +2476,20 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           {/* 04. LAYER — 건물 정보 (8가지 주제도) */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-              건물 정보 (국토부 GIS건물통합 8종)
+              건물 색으로 보기 (건축물대장)
             </div>
             <div className="grid grid-cols-2 gap-1">
               {(
                 [
-                  { id: 'b_use', label: '01 건물 용도' },
-                  { id: 'b_levels', label: '02 건물 층수' },
-                  { id: 'b_height', label: '03 건물 높이(m)' },
-                  { id: 'b_year', label: '04 준공연도' },
-                  { id: 'b_far', label: '05 용적률(%)' },
-                  { id: 'b_bcr', label: '06 건폐율(%)' },
-                  { id: 'b_flats', label: '07 세대수' },
-                  { id: 'b_footprint', label: '08 건축면적(㎡)' },
-                  { id: 'style', label: '단색 매스 스타일' },
+                  { id: 'b_use', label: '용도' },
+                  { id: 'b_levels', label: '층수' },
+                  { id: 'b_height', label: '높이(m)' },
+                  { id: 'b_year', label: '준공연도' },
+                  { id: 'b_far', label: '용적률' },
+                  { id: 'b_bcr', label: '건폐율' },
+                  { id: 'b_flats', label: '세대수' },
+                  { id: 'b_footprint', label: '건축면적' },
+                  { id: 'style', label: '단색' },
                 ] as { id: BuildingColorMode; label: string }[]
               ).map((bm) => (
                 <button
@@ -2570,17 +2510,17 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           {/* 04. LAYER — 지적도 (6가지 필지 정보) */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-              지적도 · 필지 정보 (연속지적도 6종)
+              필지 색으로 보기 (2D 평면에서 잘 보여요)
             </div>
             <div className="grid grid-cols-2 gap-1">
               {(
                 [
-                  { id: 'pc_zone', label: '01 용도지역' },
-                  { id: 'pc_use', label: '02 지목 (28종)' },
-                  { id: 'pc_area', label: '03 필지면적(㎡)' },
-                  { id: 'pc_price', label: '04 공시지가' },
-                  { id: 'pc_trade', label: '05 도로접면·특성' },
-                  { id: 'pc_lot', label: '06 경계선만 표시' },
+                  { id: 'pc_zone', label: '용도지역' },
+                  { id: 'pc_use', label: '지목' },
+                  { id: 'pc_area', label: '필지면적' },
+                  { id: 'pc_price', label: '공시지가' },
+                  { id: 'pc_trade', label: '도로접면' },
+                  { id: 'pc_lot', label: '경계선만' },
                 ] as { id: ParcelColorMode; label: string }[]
               ).map((pm) => (
                 <button
@@ -2598,6 +2538,98 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           </div>
 
+          <details className="bg-neutral-950 border border-neutral-800 group">
+            <summary className="px-2.5 py-2 cursor-pointer text-[11px] font-black text-neutral-200 hover:text-white select-none">해·그림자 날짜와 시각</summary>
+            <div className="p-2 pt-0 space-y-2">
+          {/* 02. DATE · TIME (Solar & Shadow Controller) */}
+          <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
+                날짜 · 시각 (태양 위치·그림자)
+              </span>
+              <span className="font-mono text-[10px] text-amber-400 font-bold">
+                고도 {solarPos.altitudeDeg}° / 방위 {solarPos.azimuthDeg}°
+              </span>
+            </div>
+
+            {/* 기간: 연간 / 월별 / 일별 */}
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { id: 'year', label: '연간' },
+                  { id: 'month', label: '월별' },
+                  { id: 'day', label: '일별' },
+                ] as const
+              ).map((pm) => (
+                <button
+                  key={pm.id}
+                  onClick={() => setPeriodMode(pm.id)}
+                  className={`py-1 text-[11px] font-bold border ${
+                    periodMode === pm.id
+                      ? 'bg-white text-neutral-950 border-white'
+                      : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                  }`}
+                >
+                  {pm.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 계절: 춘분 / 하지 / 추분 / 동지 */}
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: 'spring', label: '춘분', m: 3, d: 21 },
+                  { id: 'summer', label: '하지', m: 6, d: 21 },
+                  { id: 'autumn', label: '추분', m: 9, d: 23 },
+                  { id: 'winter', label: '동지', m: 12, d: 22 },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    setSeasonPreset(s.id);
+                    setSolarMonth(s.m);
+                    setSolarDay(s.d);
+                  }}
+                  className={`py-1 text-[11px] font-bold border ${
+                    seasonPreset === s.id
+                      ? 'bg-amber-400 text-neutral-950 border-amber-300'
+                      : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 시각 (태양시) Slider */}
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="text-neutral-400">
+                  날짜: {solarMonth}월 {solarDay}일
+                </span>
+                <span className="font-mono font-bold text-white">
+                  태양시 {formatSolarTime(solarHour)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={20}
+                step={0.25}
+                value={solarHour}
+                onChange={(e) => setSolarHour(parseFloat(e.target.value))}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+            </div>
+          </div>
+
+            </div>
+          </details>
+          <details className="bg-neutral-950 border border-neutral-800 group">
+            <summary className="px-2.5 py-2 cursor-pointer text-[11px] font-black text-neutral-200 hover:text-white select-none">레이어 켜기·끄기 (도로·필지·등고선 등)</summary>
+            <div className="p-2 pt-0 space-y-2">
           {/* 05. LAYER — 세부 레이어 ON/OFF */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-1.5">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase mb-1">
@@ -2641,6 +2673,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               </label>
             ))}
           </div>
+            </div>
+          </details>
         </aside>
 
         {/* CENTER INTERACTIVE 2D / 3D VIEWPORT */}
@@ -2737,7 +2771,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 <span>
                   {activeEnvId !== 'none'
                     ? `환경분석: ${envGridResult.meta?.labelKo}`
-                    : `건물 주제도: ${bldgColorMode.toUpperCase()}`}
+                    : `건물 색: ${BLDG_MODE_LABELS[bldgColorMode] ?? bldgColorMode}`}
                 </span>
                 <span className="text-neutral-500">R={radiusMeters}m</span>
               </div>
@@ -2763,25 +2797,25 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     {envGridResult.maxVal} {envGridResult.unit})
                   </div>
                 </div>
-              ) : (
+              ) : bldgColorMode === 'b_use' ? (
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-yellow-300 border border-neutral-950" />
-                    주거시설 ({siteStats.useCounts['주거시설']}동)
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-red-400 border border-neutral-950" />
-                    상업·업무 ({siteStats.useCounts['상업·업무']}동)
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-purple-500 border border-neutral-950" />
-                    산업·지산 ({siteStats.useCounts['산업·지산']}동)
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 bg-sky-400 border border-neutral-950" />
-                    공공·문화 ({siteStats.useCounts['공공·문화·교육']}동)
-                  </span>
+                  {(
+                    [
+                      ['주거', '#fde047'],
+                      ['상업·근생', '#f87171'],
+                      ['업무·산업', '#a855f7'],
+                      ['공공·문화', '#38bdf8'],
+                      ['미상', '#d4d4d4'],
+                    ] as const
+                  ).map(([k, c]) => (
+                    <span key={k} className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 border border-neutral-950" style={{ background: c }} />
+                      {k} ({siteStats.useCounts[k]}동)
+                    </span>
+                  ))}
                 </div>
+              ) : (
+                <div className="text-[10px] text-neutral-600">색이 진할수록 값이 큽니다 · 회색은 자료 없음</div>
               )}
             </div>
           </div>
@@ -2790,16 +2824,16 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         {/* RIGHT 7-TAB DOCK (Diagram | Explode | Ratios | Analysis | Laser cutting | Section | Site report) */}
         <aside className="w-96 bg-neutral-900 border-l border-neutral-800 flex flex-col overflow-hidden">
           {/* 7-Tab Header Strip */}
-          <div className="grid grid-cols-4 border-b border-neutral-800 bg-neutral-950 text-[10px] font-mono font-bold">
+          <div className="grid grid-cols-4 border-b border-neutral-800 bg-neutral-950 text-[11px] font-bold">
             {(
               [
-                { id: 'diagram', label: '01 다이어그램' },
-                { id: 'analysis', label: '02 환경분석 (17)' },
-                { id: 'explode', label: '03 3D 분해' },
-                { id: 'ratios', label: '04 통계' },
-                { id: 'section', label: '05 단면' },
-                { id: 'laser', label: '06 레이저 커팅' },
-                { id: 'report', label: '07 대지 리포트' },
+                { id: 'diagram', label: '클릭 정보' },
+                { id: 'analysis', label: '환경 분석' },
+                { id: 'section', label: '단면' },
+                { id: 'ratios', label: '통계' },
+                { id: 'explode', label: '층 분해' },
+                { id: 'laser', label: '모형 (레이저)' },
+                { id: 'report', label: '대지 리포트' },
               ] as { id: RightDockTab; label: string }[]
             ).map((t) => (
               <button
@@ -2814,12 +2848,6 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 {t.label}
               </button>
             ))}
-            <button
-              onClick={onSwitchToVectorStudio}
-              className="py-2 px-1.5 border-b border-neutral-800 text-amber-400 hover:bg-neutral-900 truncate"
-            >
-              VECTOR 편집 →
-            </button>
           </div>
 
           {/* Right Tab Content Body */}
@@ -3004,7 +3032,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                    환경 분석 17종
+                    환경 분석 · 실제 자료로 계산한 것만
                   </span>
                   {activeEnvId !== 'none' && (
                     <button
@@ -3017,7 +3045,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 gap-1.5">
-                  {ARCHIMAP_17_ENV_ANALYSES.map((env) => {
+                  {ARCHIMAP_17_ENV_ANALYSES.filter((e) => ARCHIMAP_HONEST_ENV_IDS.includes(e.id)).map((env) => {
                     const isAct = activeEnvId === env.id;
                     return (
                       <button
@@ -3489,7 +3517,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                         평균 개별공시지가 (2026)
                       </span>
                       <span className="font-bold text-amber-300">
-                        {siteStats.avgPrice.toLocaleString()} 원/㎡
+                        {siteStats.avgPrice > 0 ? `${siteStats.avgPrice.toLocaleString()} 원/㎡` : '자료 없음'}
                       </span>
                     </div>
                     <div className="flex justify-between border-b border-neutral-800 pb-1">

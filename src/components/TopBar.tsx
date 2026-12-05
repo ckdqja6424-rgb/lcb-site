@@ -214,7 +214,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                3D · 환경분석 (고급)
+                3D · 일조 · 법규
               </div>
               <div
                 className={`text-[10px] mt-0.5 leading-none ${
@@ -223,7 +223,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                건물·지적 상세 · 단면 · 3D
+                3D 매스 · 그림자 · 최대 볼륨
               </div>
             </div>
           </button>

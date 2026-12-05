@@ -595,7 +595,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                   onClick={onOpenArchiMapStudio}
                   className="px-3 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-bold whitespace-nowrap transition-colors"
                 >
-                  3D · 환경분석 열기 →
+                  3D · 일조 · 법규 열기 →
                 </button>
               )}
               <button

@@ -1,3 +1,4 @@
+import { sunPosition, WINTER_SOLSTICE_DOY } from './solar';
 import {
   GisPoint,
   RealGisBuilding,
@@ -44,6 +45,16 @@ export interface ArchiEnvMeta {
   description: string;
   stops: { v: number; color: string; label?: string }[];
 }
+
+// 실제 자료와 계산식으로 근거를 댈 수 있는 분석만 화면에 보여 준다.
+// (바람·열쾌적·소음·혼잡·침수·인구 등은 측정·시뮬레이션 자료 없이 추정식으로만 그리던 것이라 뺐다.)
+export const ARCHIMAP_HONEST_ENV_IDS: ArchiEnvAnalysisId[] = [
+  'env_sun',
+  'env_shadow',
+  'env_sunhr',
+  'env_slope',
+  'env_walk',
+];
 
 export const ARCHIMAP_17_ENV_ANALYSES: ArchiEnvMeta[] = [
   {
@@ -110,7 +121,7 @@ export const ARCHIMAP_17_ENV_ANALYSES: ArchiEnvMeta[] = [
     labelEn: 'SUNLIGHT HOURS (08-16H)',
     unit: '시간',
     description:
-      '동지일(12/22) 08:00~16:00(8시간) 동안 주변 건축물에 가리지 않는 누적 일조시간',
+      '동지 08~16시를 30분 간격으로 태양 위치를 계산해, 건축물대장 높이로 그림자를 드리웠을 때 가리지 않는 시간 — 높이 미상 건물은 제외, 건물 평면은 같은 면적의 원으로 근사',
     stops: [
       { v: 0, color: '#1e1b4b', label: '0~1h (일조 불량)' },
       { v: 2, color: '#4338ca', label: '2h (법정 최소)' },
@@ -217,11 +228,11 @@ export const ARCHIMAP_17_ENV_ANALYSES: ArchiEnvMeta[] = [
   {
     id: 'env_walk',
     code: 'ENV 12',
-    labelKo: '보행권 (Isochrone)',
-    labelEn: 'WALKABILITY ISOCHRONE',
+    labelKo: '도보 거리권 (직선)',
+    labelEn: 'WALKING DISTANCE (RADIAL)',
     unit: '분',
     description:
-      '계획대지 중심에서 실제 도로망을 따라 도보 3분(200m)·5분(330m)·10분 도달 권역',
+      '대지 중심에서 직선거리를 분당 67m(시속 4km)로 나눈 도보 시간 — 실제 도로 경로가 아니라 반경 기준',
     stops: [
       { v: 3, color: '#6d28d9', label: '도보 3분 (200m 역세/초근접)' },
       { v: 5, color: '#8b5cf6', label: '도보 5분 (330m 근린권)' },
@@ -538,6 +549,33 @@ export function computeEnvironmentalAnalysisGrid(
 
   const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
 
+  // 동지 08:00~15:30, 30분 간격 태양 (화면 좌표: x=동, y=남)
+  const winterSuns: { dx: number; dy: number; tanAlt: number }[] = [];
+  const shadeObstacles: { x: number; y: number; r: number; h: number }[] = [];
+  if (analysisId === 'env_sunhr') {
+    for (let hh = 8; hh < 16; hh += 0.5) {
+      const sp = sunPosition(gis.lat, gis.lng, WINTER_SOLSTICE_DOY, hh + 0.25);
+      if (sp.altitudeDeg <= 2) continue;
+      const az = (sp.azimuthDeg * Math.PI) / 180;
+      winterSuns.push({
+        dx: Math.sin(az),
+        dy: -Math.cos(az),
+        tanAlt: Math.tan((sp.altitudeDeg * Math.PI) / 180),
+      });
+    }
+    for (const b of gis.buildings) {
+      if (b.heightEstimated || !b.heightMeters) continue;
+      const areaPx =
+        b.footprintAreaSqm > 0 ? b.footprintAreaSqm * pxPerM * pxPerM : b.w * b.h;
+      shadeObstacles.push({
+        x: b.x,
+        y: b.y,
+        r: Math.sqrt(areaPx / Math.PI),
+        h: b.heightMeters * pxPerM, // 높이를 px로 (그림자 길이 = h / tanAlt)
+      });
+    }
+  }
+
   for (let gy = 0; gy < N; gy++) {
     for (let gx = 0; gx < N; gx++) {
       const cx = -areaRadiusPx + (gx + 0.5) * stepPx;
@@ -630,11 +668,34 @@ export function computeEnvironmentalAnalysisGrid(
         Math.min(98, Math.round((1 - Math.min(0.88, sumSolidAngle * 0.34)) * 100))
       );
 
-      // Winter Sunlight Hours [0..8h]
-      const sunHours = Math.max(
+      // Winter Sunlight Hours [0..8h] — 일조시간 분석일 때만 실제 그림자 계산
+      let sunHours = Math.max(
         0,
         Math.min(8, +(8 - southShadeScore * 2.8).toFixed(1))
       );
+      if (analysisId === 'env_sunhr') {
+        let lit = 0;
+        for (const sp of winterSuns) {
+          let shaded = false;
+          for (const ob of shadeObstacles) {
+            // 셀에서 태양 쪽으로 그림자 길이만큼 뻗은 선분이 건물(원)과 만나면 그늘
+            const L = ob.h / sp.tanAlt;
+            const vx = ob.x - cx;
+            const vy = ob.y - cy;
+            const t = vx * sp.dx + vy * sp.dy; // 태양 방향 투영 (px)
+            if (t < -ob.r || t > L + ob.r) continue;
+            const tc = Math.max(0, Math.min(L, t));
+            const ex = cx + sp.dx * tc - ob.x;
+            const ey = cy + sp.dy * tc - ob.y;
+            if (ex * ex + ey * ey <= ob.r * ob.r) {
+              shaded = true;
+              break;
+            }
+          }
+          if (!shaded) lit++;
+        }
+        sunHours = +(lit * 0.5).toFixed(1);
+      }
 
       let val = 0;
       let windAngleDeg = 315;
