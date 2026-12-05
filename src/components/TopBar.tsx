@@ -87,15 +87,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="h-14 bg-white border-b border-neutral-950 px-5 flex items-center justify-between select-none z-30">
+    <header className="h-14 bg-white border-b border-neutral-950 px-2 md:px-5 flex items-center justify-between gap-2 select-none z-30">
       {/* Left: BIG / OMA Style Architectural Wordmark + 3-Step Workflow Bar */}
-      <div className="flex items-center h-full">
+      <div className="flex items-center h-full min-w-0 flex-1">
         {/* Stark Black Brand Block */}
-        <div className="flex items-center gap-3 pr-5 border-r border-neutral-950 h-full">
+        <div className="flex items-center gap-3 pr-3 md:pr-5 border-r border-neutral-950 h-full shrink-0">
           <div className="w-7 h-7 bg-neutral-950 text-white flex items-center justify-center font-mono font-black text-xs tracking-tighter">
             SD
           </div>
-          <div>
+          <div className="hidden md:block">
             <div className="font-black text-xs tracking-[0.14em] uppercase text-neutral-950 leading-none">
               SITEDIA // ARCH
             </div>
@@ -106,7 +106,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* 3-Step Architectural Workflow Navigation */}
-        <nav className="flex items-center h-full border-r border-neutral-950">
+        <nav className="flex items-center h-full border-r border-neutral-950 min-w-0 overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0">
           {/* STEP 01: DESIGNATE SITE */}
           <button
             onClick={onOpenMapModal}

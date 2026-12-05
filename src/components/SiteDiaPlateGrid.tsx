@@ -203,11 +203,15 @@ const PlateCardCanvas: React.FC<{
   );
 };
 
-const Stat: React.FC<{ label: string; value: string; sub?: string }> = ({ label, value, sub }) => (
-  <div className="p-4 min-w-0">
-    <div className="text-[10px] font-bold text-neutral-500">{label}</div>
-    <div className="text-lg font-black text-neutral-950 leading-tight mt-0.5 truncate" title={value}>{value}</div>
-    {sub ? <div className="text-[10px] text-neutral-500 mt-0.5 truncate">{sub}</div> : null}
+const Stat: React.FC<{ label: string; value: string; sub?: string; loading?: boolean }> = ({ label, value, sub, loading }) => (
+  <div className="px-4 py-3 min-w-0">
+    <div className="text-xs font-bold text-neutral-500">{label}</div>
+    {loading ? (
+      <div className="h-6 mt-1 w-20 max-w-full bg-neutral-200 animate-pulse" aria-label="불러오는 중" />
+    ) : (
+      <div className="text-lg font-black text-neutral-950 leading-tight mt-0.5 break-keep" title={value}>{value}</div>
+    )}
+    {sub && !loading ? <div className="text-xs text-neutral-500 mt-0.5">{sub}</div> : null}
   </div>
 );
 
@@ -221,6 +225,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   onOpenArchiMapStudio,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [showSettings, setShowSettings] = useState(false);
   const [radiusMeters, setRadiusMeters] = useState<250 | 500 | 1000>(250);
   const [frameShape, setFrameShape] = useState<PlateFrameShape>('circle');
   const [gisVersion, setGisVersion] = useState<number>(0);
@@ -280,11 +285,11 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   );
 
   const categories = [
-    { id: 'ALL', label: `ALL PLATES (${SITEDIA_PLATES.length})` },
-    { id: 'MASS & USE', label: '01 MASS & USE (건축물·밀도)' },
-    { id: 'ZONING & PARCEL', label: '02 ZONING & PARCEL (용도·지적)' },
-    { id: 'ACCESS & INFRA', label: '03 ACCESS & INFRA (도로·교통)' },
-    { id: 'CLIMATE & TOPO', label: '04 CLIMATE & TOPO (일조·기후·지형)' },
+    { id: 'ALL', label: `전체 ${SITEDIA_PLATES.length}장` },
+    { id: 'MASS & USE', label: '건축물·밀도' },
+    { id: 'ZONING & PARCEL', label: '용도·지적' },
+    { id: 'ACCESS & INFRA', label: '도로·교통' },
+    { id: 'CLIMATE & TOPO', label: '일조·지형' },
   ];
 
   const filteredPlates =
@@ -420,53 +425,51 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   };
 
   return (
-    <div className="flex-1 h-[calc(100vh-3.5rem)] overflow-y-auto bg-neutral-100 p-6 select-none">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="flex-1 h-[calc(100vh-3.5rem)] overflow-y-auto bg-neutral-100 p-3 md:p-6 select-none">
+      <div className="max-w-7xl mx-auto space-y-4">
         {/* SECTION 01: BIG / OMA STYLE SITE ANALYSIS REPORT MATRIX */}
         <section className="bg-white border border-neutral-950">
           {/* Header Bar */}
-          <div className="px-6 py-4 border-b border-neutral-950 flex flex-wrap items-center justify-between gap-4 bg-neutral-950 text-white">
-            <div>
-              <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.2em] text-neutral-400 uppercase">
-                <span>
-                  SITE ANALYSIS DOSSIER // REAL-TIME COORDINATE & GIS SYNC
-                </span>
-                <span className="px-2 py-0.5 bg-white text-neutral-950 font-black">
+          <div className="px-4 md:px-6 py-3 border-b border-neutral-950 flex flex-wrap items-center justify-between gap-3 bg-neutral-950 text-white">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-neutral-400">
+                <span>대지 분석</span>
+                <span className={`px-2 py-0.5 font-bold ${isLoadingRealGis ? 'bg-amber-300 text-neutral-950' : metrics.isRealGis ? 'bg-white text-neutral-950' : 'bg-red-600 text-white'}`}>
                   {isLoadingRealGis
-                    ? 'SYNCING GIS...'
+                    ? '자료 불러오는 중…'
                     : metrics.isRealGis
-                    ? 'REAL OSM + VWORLD GIS'
-                    : '⚠ GIS 데이터 없음 — 수치 미표시'}
+                    ? '실제 자료 (VWorld · OSM)'
+                    : '⚠ 자료 없음 — 수치 미표시'}
                 </span>
               </div>
-              <h1 className="text-xl font-black tracking-tight mt-1 flex items-center gap-3">
-                <span>{address}</span>
+              <h1 className="text-lg md:text-xl font-black tracking-tight mt-1 flex flex-wrap items-baseline gap-x-3">
+                <span className="break-keep">{address}</span>
                 <span className="font-mono text-xs font-normal text-neutral-400">
                   [{lat.toFixed(5)}°N, {lng.toFixed(5)}°E]
                 </span>
               </h1>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onOpenArchiMapStudio && (
                 <button
                   onClick={onOpenArchiMapStudio}
-                  className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-black uppercase tracking-wider transition-colors"
+                  className="px-3 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-bold whitespace-nowrap transition-colors"
                 >
                   3D · 환경분석 열기 →
                 </button>
               )}
               <button
                 onClick={onOpenMapModal}
-                className="px-4 py-2 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-black uppercase tracking-wider transition-colors"
+                className="px-3 py-2 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-black whitespace-nowrap transition-colors"
               >
                 대지 다시 지정
               </button>
               <button
                 onClick={handleDownloadDxf}
-                className="px-4 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-mono font-bold uppercase transition-colors"
+                className="px-3 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-bold whitespace-nowrap transition-colors"
               >
-                DXF 베이스 받기 (CAD)
+                DXF 받기 (CAD)
               </button>
             </div>
           </div>
@@ -476,25 +479,26 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             <div className="grid grid-cols-[72px_1fr] md:grid-cols-[96px_1fr]">
               <div className="p-4 bg-neutral-50 border-r border-neutral-950 text-xs font-black text-neutral-950">대지</div>
               <div className="grid grid-cols-2 md:grid-cols-3 divide-x divide-neutral-200">
-                <Stat label="용도지역" value={metrics.primaryZoning} sub="대지 중심 기준" />
-                <Stat label="대지면적" value={metrics.siteAreaSqm != null ? `${metrics.siteAreaSqm.toLocaleString()}㎡` : '—'} sub={metrics.siteAreaSqm != null ? '선택 필지' : '필지를 선택하면 표시'} />
-                <Stat label="대지 표고" value={metrics.avgElevM != null ? `${metrics.avgElevM}m` : '—'} sub={metrics.elevRangeM != null ? `범위 안 높낮이 ${metrics.elevRangeM}m` : '지형 데이터 없음'} />
+                <Stat loading={isLoadingRealGis} label="용도지역" value={metrics.primaryZoning} sub="대지 중심 기준" />
+                <Stat loading={isLoadingRealGis} label="대지면적" value={metrics.siteAreaSqm != null ? `${metrics.siteAreaSqm.toLocaleString()}㎡` : '—'} sub={metrics.siteAreaSqm != null ? '선택 필지' : '필지를 선택하면 표시'} />
+                <Stat loading={isLoadingRealGis} label="대지 표고" value={metrics.avgElevM != null ? `${metrics.avgElevM}m` : '—'} sub={metrics.elevRangeM != null ? `범위 안 높낮이 ${metrics.elevRangeM}m` : '지형 데이터 없음'} />
               </div>
             </div>
             <div className="grid grid-cols-[72px_1fr] md:grid-cols-[96px_1fr]">
               <div className="p-4 bg-neutral-50 border-r border-neutral-950 text-xs font-black text-neutral-950">주변<div className="font-mono font-normal text-[10px] text-neutral-500 mt-0.5">반경 {radiusMeters}m</div></div>
               <div className="grid grid-cols-2 md:grid-cols-6 divide-x divide-neutral-200">
-                <Stat label="건물" value={`${metrics.buildingCount.toLocaleString()}동`} sub={isLoadingRealGis ? '불러오는 중…' : `반경 ${radiusMeters}m`} />
-                <Stat label="평균 층수" value={metrics.avgFloors != null ? `${metrics.avgFloors}층` : '—'} sub={metrics.maxFloors != null ? `최고 ${metrics.maxFloors}층` : ''} />
-                <Stat label="평균 준공연도" value={metrics.avgYear != null ? `${metrics.avgYear}년` : '—'} sub={metrics.oldBuildingPct != null ? `30년 넘은 건물 ${metrics.oldBuildingPct}%` : ''} />
-                <Stat label="가장 많은 용도" value={metrics.topUseName ?? '—'} sub={metrics.topUsePct != null ? `건물의 ${metrics.topUsePct}%` : ''} />
-                <Stat label="주변 밀도" value={metrics.bcrPercent != null ? `건폐 ${metrics.bcrPercent}%` : '—'} sub={metrics.farEstimate != null ? `용적 ${metrics.farEstimate}%` : ''} />
-                <Stat label="가까운 대중교통" value={metrics.transitDistanceM != null ? `${metrics.transitDistanceM}m` : '—'} sub="대지 중심에서 직선" />
+                <Stat loading={isLoadingRealGis} label="건물" value={`${metrics.buildingCount.toLocaleString()}동`} sub={isLoadingRealGis ? '불러오는 중…' : `반경 ${radiusMeters}m`} />
+                <Stat loading={isLoadingRealGis} label="평균 층수" value={metrics.avgFloors != null ? `${metrics.avgFloors}층` : '—'} sub={metrics.maxFloors != null ? `최고 ${metrics.maxFloors}층` : ''} />
+                <Stat loading={isLoadingRealGis} label="평균 준공연도" value={metrics.avgYear != null ? `${metrics.avgYear}년` : '—'} sub={metrics.oldBuildingPct != null ? `30년 넘은 건물 ${metrics.oldBuildingPct}%` : ''} />
+                <Stat loading={isLoadingRealGis} label="가장 많은 용도" value={metrics.topUseName ?? '—'} sub={metrics.topUsePct != null ? `건물의 ${metrics.topUsePct}%` : ''} />
+                <Stat loading={isLoadingRealGis} label="주변 밀도" value={metrics.bcrPercent != null ? `건폐 ${metrics.bcrPercent}%` : '—'} sub={metrics.farEstimate != null ? `용적 ${metrics.farEstimate}%` : ''} />
+                <Stat loading={isLoadingRealGis} label="가까운 대중교통" value={metrics.transitDistanceM != null ? `${metrics.transitDistanceM}m` : '—'} sub="대지 중심에서 직선" />
               </div>
             </div>
-            <p className="px-4 py-2 text-[10px] text-neutral-500 leading-relaxed">
+            <details className="px-4 py-2 text-xs text-neutral-500 leading-relaxed">
+              <summary className="cursor-pointer font-bold text-neutral-600">숫자는 어떻게 계산하나요?</summary>
               주변 숫자는 도판과 같은 건물 자료로 계산합니다(층수·연도가 비어 있는 건물은 평균에서 제외). 주변 밀도 = 반경 안 건축면적·연면적 합 ÷ 원 면적. 법정 건폐율·용적률 상한은 지구단위계획 등에 따라 달라지므로 별도 확인이 필요합니다.
-            </p>
+            </details>
           </div>
         </section>
 
@@ -505,7 +509,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               <button
                 key={cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 text-xs font-black uppercase tracking-wider transition-colors ${
+                className={`px-3 py-1.5 text-sm font-black transition-colors ${
                   selectedCategory === cat.id
                     ? 'bg-neutral-950 text-white'
                     : 'bg-white text-neutral-700 hover:bg-neutral-100'
@@ -516,7 +520,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* VWorld Map Underlay Toggle on Plates */}
             <button
               onClick={() => setShowUnderlayOnPlates((v) => !v)}
@@ -526,7 +530,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                   : 'bg-white text-neutral-800 hover:bg-neutral-100'
               }`}
             >
-              지도 배경 정합 {showUnderlayOnPlates ? 'ON' : 'OFF'}
+              배경 지도 {showUnderlayOnPlates ? '켬' : '끔'}
             </button>
 
             {/* Radius Switcher */}
@@ -541,7 +545,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                       : 'bg-white text-neutral-800 hover:bg-neutral-100'
                   }`}
                 >
-                  R={r}M
+                  {r}m
                 </button>
               ))}
             </div>
@@ -556,7 +560,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                     : 'bg-white text-neutral-800 hover:bg-neutral-100'
                 }`}
               >
-                CIRCLE
+                원형
               </button>
               <button
                 onClick={() => setFrameShape('square')}
@@ -566,21 +570,33 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                     : 'bg-white text-neutral-800 hover:bg-neutral-100'
                 }`}
               >
-                SQUARE
+                사각
               </button>
             </div>
           </div>
         </div>
 
         {/* SECTION 02B: 도판 공통 설정 */}
-        <section className="bg-white border border-neutral-950">
-          <div className="px-4 py-2.5 border-b border-neutral-950 flex items-center justify-between">
-            <h3 className="text-sm font-black text-neutral-950">도판 설정 <span className="font-normal text-neutral-500 text-xs ml-1">모든 도판에 한 번에 적용</span></h3>
-            <button onClick={() => setPlateStyle(DEFAULT_PLATE_STYLE)} className="text-[11px] text-neutral-500 hover:text-neutral-950 underline">기본값</button>
+        <section className="bg-white border border-neutral-950 sticky top-0 z-20 shadow-sm">
+          <div className={`px-3 py-2 flex flex-wrap items-center gap-2 ${showSettings ? 'border-b border-neutral-950' : ''}`}>
+            <button onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings} className="px-3 py-1.5 border border-neutral-950 text-sm font-black hover:bg-neutral-100">
+              {showSettings ? '▲ 도판 설정 닫기' : '▼ 도판 설정'} <span className="font-normal text-neutral-500 text-xs ml-1 hidden sm:inline">색·표식·넣을 요소·해상도</span>
+            </button>
+            {showSettings && (
+              <button onClick={() => setPlateStyle(DEFAULT_PLATE_STYLE)} className="text-xs text-neutral-500 hover:text-neutral-950 underline">기본값으로</button>
+            )}
+            <div className="flex-1" />
+            <button onClick={handleDownloadAllZip} disabled={!!zipProgress} className="px-4 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-black whitespace-nowrap">
+              {zipProgress ? `만드는 중… ${zipProgress}` : `PNG 전체 받기 · ${filteredPlates.length}장`}
+            </button>
+            <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-60 text-sm font-black whitespace-nowrap">
+              SVG 전체 받기
+            </button>
           </div>
+          {showSettings && (
           <div className="grid grid-cols-1 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-neutral-200 text-xs">
             <div className="p-4 space-y-2">
-              <div className="font-mono text-[10px] font-bold text-neutral-500">A · 색·바탕</div>
+              <div className="font-mono text-xs font-bold text-neutral-500">A · 색·바탕</div>
               <div className="flex gap-1 flex-wrap">
                 {Object.entries(USE_PALETTES).map(([k, p]) => (
                   <button key={k} onClick={() => updateStyle({ palette: k })} title={p.label} className={`flex items-center gap-1 px-1.5 py-1 border border-neutral-950 font-bold ${plateStyle.palette === k ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>
@@ -595,7 +611,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </div>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-[10px] font-bold text-neutral-500">B · 대지 표식</div>
+              <div className="font-mono text-xs font-bold text-neutral-500">B · 대지 표식</div>
               <div className="flex gap-1 flex-wrap">
                 {([['none','없음'],['triangle','▼'],['dot','●'],['cross','＋']] as const).map(([v,l]) => (
                   <button key={v} onClick={() => updateStyle({ siteMarker: v })} className={`px-2.5 py-1 border border-neutral-950 font-bold ${plateStyle.siteMarker === v ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{l}</button>
@@ -608,7 +624,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </label>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-[10px] font-bold text-neutral-500">C · 도판에 넣기</div>
+              <div className="font-mono text-xs font-bold text-neutral-500">C · 도판에 넣기</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {([['showTitle','제목'],['showLegend','범례'],['showNorthArrow','방위표'],['showScaleBar','축척 막대']] as const).map(([k,l]) => (
                   <label key={k} className="flex items-center gap-1.5 cursor-pointer font-bold text-neutral-800">
@@ -618,21 +634,24 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               </div>
             </div>
             <div className="p-4 space-y-2">
-              <div className="font-mono text-[10px] font-bold text-neutral-500">D · 받기</div>
+              <div className="font-mono text-xs font-bold text-neutral-500">D · 해상도</div>
               <div className="flex gap-1">
                 {[1600, 2000, 4000].map((px) => (
                   <button key={px} onClick={() => setExportPx(px)} className={`px-2 py-1 border border-neutral-950 font-mono font-bold ${exportPx === px ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{px}px</button>
                 ))}
               </div>
-              <button onClick={handleDownloadAllZip} disabled={!!zipProgress} className="w-full py-2 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-black">
-                {zipProgress ? `만드는 중… ${zipProgress}` : `PNG 전체 받기 (ZIP · ${filteredPlates.length}장)`}
-              </button>
-              <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress} className="w-full py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-60 font-black">
-                SVG 전체 받기 (ZIP · 벡터)
-              </button>
+              <p className="text-neutral-500">PNG는 고른 해상도로, SVG는 벡터로 ZIP에 담겨요.</p>
             </div>
           </div>
+          )}
         </section>
+
+        {isLoadingRealGis && (
+          <div className="bg-amber-50 border border-amber-400 px-4 py-3 text-sm text-amber-900 flex items-center gap-2" role="status">
+            <span className="inline-block w-3 h-3 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+            주변 건물·필지·지형 자료를 불러오는 중이에요. 보통 5~10초 걸리고, 끝나면 도판이 실제 자료로 다시 그려집니다.
+          </div>
+        )}
 
         {/* SECTION 03: 12 ARCHITECTURAL DIAGRAM PLATES GRID */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
