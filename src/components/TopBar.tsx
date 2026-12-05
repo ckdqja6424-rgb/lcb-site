@@ -416,7 +416,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="px-3.5 py-1.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider border border-neutral-950 transition-colors"
           title="건물·도로·화살표·궤적이 레이어별로 개별 선택되는 순수 SVG 벡터 다운로드"
         >
-          EXPORT LAYERED SVG (개별 벡터)
+          SVG 받기 (레이어별)
         </button>
 
         <div className="flex items-center">

@@ -47,35 +47,35 @@ const RAIL_CATEGORIES: Array<{
   {
     id: 'site-boundary',
     code: '01',
-    label: 'SITE BOUNDARY (대지경계)',
+    label: '대지 경계',
     shortLabel: 'SITE',
     icon: Pentagon,
   },
   {
     id: 'sun-north',
     code: '02',
-    label: 'SOLAR & NORTH (일조·방위)',
+    label: '일조 · 방위',
     shortLabel: 'SOLAR',
     icon: Sun,
   },
   {
     id: 'flow-arrows',
     code: '03',
-    label: 'CIRCULATION (동선화살표)',
+    label: '동선 화살표',
     shortLabel: 'FLOW',
     icon: Spline,
   },
   {
     id: 'view-wind',
     code: '04',
-    label: 'VIEW & WIND (조망·기류)',
+    label: '조망 · 바람',
     shortLabel: 'CLIMATE',
     icon: Eye,
   },
   {
     id: 'noise-landmark',
     code: '05',
-    label: 'NOISE & PINS (소음·핀)',
+    label: '소음 · 핀',
     shortLabel: 'NODES',
     icon: MapPin,
   },
@@ -111,7 +111,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           >
             <MousePointer className="w-4 h-4" />
             <span className="font-mono text-[9px] font-bold uppercase">
-              SELECT
+              선택
             </span>
           </button>
 
@@ -149,7 +149,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             className="w-full py-3 bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-950 flex flex-col items-center justify-center gap-0.5 transition-colors"
             title="종합 대지분석 벡터 다이어그램 재배치"
           >
-            <span className="font-mono text-[9px] font-black">SYNTH</span>
+            <span className="font-mono text-[9px] font-black">종합</span>
             <span className="text-[9px] font-bold">종합생성</span>
           </button>
         </div>
@@ -162,7 +162,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           {isDrawingPolygon && (
             <div className="p-3 bg-neutral-950 text-white text-xs space-y-2">
               <div className="font-mono font-bold flex items-center justify-between">
-                <span>POLYGON DRAFTING</span>
+                <span>다각형 그리기</span>
                 <span>PTS: {polygonPointsCount}</span>
               </div>
               <p className="text-[11px] text-neutral-300 leading-relaxed">
@@ -174,7 +174,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                   disabled={polygonPointsCount < 3}
                   className="flex-1 py-1.5 bg-white text-neutral-950 disabled:opacity-40 font-bold text-xs uppercase"
                 >
-                  FINISH (ENTER)
+                  완료 (Enter)
                 </button>
                 <button
                   onClick={onCancelPolygon}
@@ -188,7 +188,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
 
           {activeTool === 'flow-curve-draw' && (
             <div className="p-3 bg-neutral-950 text-white text-xs space-y-2">
-              <div className="font-mono font-bold">VECTOR FLOW DRAFTING</div>
+              <div className="font-mono font-bold">화살표 그리기</div>
               <p className="text-[11px] text-neutral-300 leading-relaxed">
                 캔버스 위에서 시작점→끝점으로 마우스를 드래그하여 동선 화살표를 작도하세요.
               </p>
@@ -196,7 +196,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 onClick={() => onSelectTool('select')}
                 className="w-full py-1 bg-white text-neutral-950 font-bold text-xs uppercase"
               >
-                BACK TO SELECT
+                선택으로 돌아가기
               </button>
             </div>
           )}
@@ -206,7 +206,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <div className="space-y-3">
               <div className="border-b border-neutral-950 pb-2">
                 <div className="font-mono text-[10px] text-neutral-500 font-bold">
-                  01 // SITE & ZONING VECTORS
+                  01 · 대지 · 구역
                 </div>
                 <h3 className="text-sm font-black text-neutral-950 mt-0.5">
                   대지 경계 및 영역 폴리곤
@@ -222,7 +222,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 }`}
               >
                 <div className="font-mono text-[10px] font-bold uppercase opacity-70">
-                  INTERACTIVE DRAW
+                  직접 그리기
                 </div>
                 <div className="text-xs font-black mt-0.5">
                   + 다각형 대지 경계 직접 작도
@@ -234,7 +234,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
 
               <div className="space-y-1.5 pt-2">
                 <div className="font-mono text-[10px] font-bold text-neutral-500 uppercase">
-                  QUICK VECTOR STAMPS
+                  빠른 도형 넣기
                 </div>
 
                 <button
@@ -281,7 +281,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <div className="space-y-3">
               <div className="border-b border-neutral-950 pb-2">
                 <div className="font-mono text-[10px] text-neutral-500 font-bold">
-                  02 // SOLAR & ORIENTATION
+                  02 · 일조 · 방위
                 </div>
                 <h3 className="text-sm font-black text-neutral-950 mt-0.5">
                   일조 궤적 및 정북 방위표
@@ -293,7 +293,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 className="w-full p-3 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 border border-neutral-950 text-left transition-colors"
               >
                 <div className="font-mono text-[10px] font-bold opacity-70">
-                  SOLAR ARC VECTOR
+                  태양 궤적
                 </div>
                 <div className="text-xs font-black mt-0.5">
                   + 일조 및 태양 궤적 호 추가
@@ -308,7 +308,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 className="w-full p-3 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 border border-neutral-950 text-left transition-colors"
               >
                 <div className="font-mono text-[10px] font-bold opacity-70">
-                  ORIENTATION SYMBOL
+                  방위표
                 </div>
                 <div className="text-xs font-black mt-0.5">
                   + 정북 방위표 (North Arrow) 추가
@@ -325,7 +325,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <div className="space-y-3">
               <div className="border-b border-neutral-950 pb-2">
                 <div className="font-mono text-[10px] text-neutral-500 font-bold">
-                  03 // CIRCULATION VECTORS
+                  03 · 동선
                 </div>
                 <h3 className="text-sm font-black text-neutral-950 mt-0.5">
                   보행자 · 차량 동선 화살표
@@ -341,7 +341,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 }`}
               >
                 <div className="font-mono text-[10px] font-bold opacity-70">
-                  DRAG TO DRAW
+                  끌어서 그리기
                 </div>
                 <div className="text-xs font-black mt-0.5">
                   + 마우스 드래그로 동선 직접 작도
@@ -396,7 +396,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <div className="space-y-3">
               <div className="border-b border-neutral-950 pb-2">
                 <div className="font-mono text-[10px] text-neutral-500 font-bold">
-                  04 // VISTA & AIRFLOW
+                  04 · 조망 · 바람 (직접 표기)
                 </div>
                 <h3 className="text-sm font-black text-neutral-950 mt-0.5">
                   조망 뷰콘 및 바람길 벡터
@@ -420,7 +420,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 className="w-full p-3 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 border border-neutral-950 text-left transition-colors"
               >
                 <div className="text-xs font-black">
-                  + 하계 주풍향 바람길 (SE Wind Path)
+                  + 하계 주풍향 바람길 
                 </div>
                 <div className="text-[10px] opacity-70 mt-0.5">
                   여름철 남동풍 유선형 기류 벡터
@@ -432,7 +432,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 className="w-full p-3 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 border border-neutral-950 text-left transition-colors"
               >
                 <div className="text-xs font-black">
-                  + 동계 계절풍 바람길 (NW Wind Path)
+                  + 동계 계절풍 바람길 
                 </div>
                 <div className="text-[10px] opacity-70 mt-0.5">
                   겨울철 북서풍 방풍 분석용 벡터
@@ -446,7 +446,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
             <div className="space-y-3">
               <div className="border-b border-neutral-950 pb-2">
                 <div className="font-mono text-[10px] text-neutral-500 font-bold">
-                  05 // CONTEXT NODES & LABELS
+                  05 · 주변 요소 · 라벨
                 </div>
                 <h3 className="text-sm font-black text-neutral-950 mt-0.5">
                   소음원 · 랜드마크 핀 · 라벨
@@ -493,7 +493,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
 
               <div className="pt-2 border-t border-neutral-200">
                 <div className="font-mono text-[10px] font-bold text-neutral-500 mb-1.5">
-                  ARCHITECTURAL TAGS
+                  건축 태그
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {[
@@ -522,7 +522,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
         {/* Bottom Pure Vector Notice */}
         <div className="p-3 bg-neutral-100 border border-neutral-950 text-[11px] text-neutral-800 leading-relaxed">
           <div className="font-mono text-[10px] font-black text-neutral-950 uppercase mb-0.5">
-            PURE VECTOR ARCHITECTURE
+            모두 개별 벡터
           </div>
           캔버스의 모든 건물·도로·화살표는 <strong>개별 선택이 가능한 독립 벡터</strong>입니다. 그룹 기호도 우측에서 <strong>[그룹 해제]</strong>할 수 있습니다.
         </div>

@@ -122,7 +122,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       <div className="p-3.5 bg-neutral-950 text-white border-b border-neutral-950">
         <div className="flex items-center justify-between mb-1.5">
           <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
-            ACTIVE PLATE LAYER (도판별 독립 레이어)
+            편집 중인 도판
           </span>
           <button
             onClick={onResetCurrentPlateLayer}
@@ -156,7 +156,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       {/* SECTION 1: SELECTED VECTOR ELEMENT INSPECTOR */}
       <div className="p-4 border-b border-neutral-950">
         <div className="font-mono text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-2">
-          01 // SELECTED VECTOR INSPECTOR
+          01 · 선택한 요소
         </div>
 
         {!selectedObject ? (
@@ -229,7 +229,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             {diagramType !== 'text-label' && (
               <div>
                 <div className="flex items-center justify-between text-xs font-bold text-neutral-950 mb-1.5">
-                  <span>VECTOR COLOR (색상)</span>
+                  <span>색상</span>
                   <input
                     type="color"
                     value={
@@ -273,7 +273,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <div className="space-y-3 pt-2 border-t border-neutral-200">
               <div>
                 <div className="flex justify-between text-xs font-bold text-neutral-800 mb-1">
-                  <span>OPACITY (투명도)</span>
+                  <span>투명도</span>
                   <span className="font-mono">
                     {Math.round((customProps.fillOpacity ?? 1) * 100)}%
                   </span>
@@ -295,7 +295,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
               <div>
                 <div className="flex justify-between text-xs font-bold text-neutral-800 mb-1">
-                  <span>STROKE WIDTH (선 두께)</span>
+                  <span>선 두께</span>
                   <span className="font-mono">
                     {customProps.strokeWidth ?? 2}px
                   </span>
@@ -319,9 +319,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div className="grid grid-cols-3 border border-neutral-950">
                 {(
                   [
-                    { id: 'solid', label: 'SOLID' },
-                    { id: 'dashed', label: 'DASHED' },
-                    { id: 'dotted', label: 'DOTTED' },
+                    { id: 'solid', label: '실선' },
+                    { id: 'dashed', label: '파선' },
+                    { id: 'dotted', label: '점선' },
                   ] as Array<{ id: DashStyleType; label: string }>
                 ).map((item, idx) => (
                   <button
@@ -346,7 +346,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div className="space-y-3 pt-2 border-t border-neutral-200">
                 <div>
                   <div className="flex justify-between text-xs font-bold text-neutral-800 mb-1">
-                    <span>CURVATURE (곡선 휘어짐)</span>
+                    <span>곡선 휘어짐</span>
                     <span className="font-mono">
                       {customProps.curvature || 0}
                     </span>
@@ -368,7 +368,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
                 <div>
                   <label className="block font-mono text-[10px] font-bold text-neutral-500 uppercase mb-1">
-                    BADGE LABEL TEXT
+                    배지 글자
                   </label>
                   <input
                     type="text"
@@ -387,7 +387,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div className="space-y-3 pt-2 border-t border-neutral-200">
                 <div>
                   <label className="block font-mono text-[10px] font-bold text-neutral-500 uppercase mb-1">
-                    LABEL TEXT
+                    라벨 글자
                   </label>
                   <input
                     type="text"
@@ -408,7 +408,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       <div className="p-4 border-b border-neutral-950 flex-1 overflow-y-auto min-h-[220px]">
         <div className="flex items-center justify-between mb-2">
           <span className="font-mono text-[10px] font-bold text-neutral-500 uppercase">
-            02 // PLATE {currentPlateMeta.code} LAYERS ({layers.length} VECTORS)
+            02 · 도판 {currentPlateMeta.code} 레이어 ({layers.length}개)
           </span>
         </div>
 
@@ -548,13 +548,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       <div className="p-4 border-b border-neutral-950 bg-neutral-50">
         <div className="flex items-center justify-between mb-2">
           <span className="font-mono text-[10px] font-bold text-neutral-500 uppercase">
-            03 // VWORLD UNDERLAY MAP
+            03 · 배경 지도 (브이월드)
           </span>
           <button
             onClick={onOpenMapModal}
             className="font-mono text-[10px] font-black text-neutral-950 underline"
           >
-            CHANGE SITE →
+            대지 변경 →
           </button>
         </div>
 
@@ -610,7 +610,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           onClick={onExportSvg}
           className="w-full py-2.5 px-3 bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-between transition-colors"
         >
-          <span>EXPORT PLATE {currentPlateMeta.code} .SVG</span>
+          <span>도판 {currentPlateMeta.code} SVG 받기 (레이어별)</span>
           <span className="font-mono text-[10px] text-neutral-400">
             LAYERED
           </span>
@@ -621,7 +621,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             onClick={onExportPng}
             className="flex-1 py-2 px-3 bg-white hover:bg-neutral-100 text-neutral-950 border border-neutral-950 font-bold text-xs uppercase tracking-wider transition-colors"
           >
-            EXPORT PNG ({exportSettings.scale}X)
+            PNG 받기 ({exportSettings.scale}배)
           </button>
           <button
             onClick={() =>

@@ -1668,7 +1668,7 @@ export const App: React.FC = () => {
           {/* Top Per-Plate Independent Layer Switcher Bar */}
           <div className="z-20 flex items-center bg-white border border-neutral-950 shadow-sm mb-2 max-w-full overflow-x-auto">
             <span className="font-mono text-[10px] font-black text-white bg-neutral-950 px-3 py-1.5 uppercase shrink-0">
-              PLATE LAYER WORKSPACE:
+              편집할 도판:
             </span>
             {SITEDIA_PLATES.map((p) => (
               <button
@@ -1688,7 +1688,7 @@ export const App: React.FC = () => {
           {isDraggingOver && (
             <div className="absolute inset-4 border-2 border-dashed border-neutral-950 bg-white/90 z-40 flex flex-col items-center justify-center pointer-events-none">
               <p className="text-base font-black text-neutral-950 uppercase">
-                DROP SITE IMAGE / CAD PLAN HERE
+                대지 이미지나 CAD 도면을 여기에 끌어다 놓기
               </p>
             </div>
           )}
