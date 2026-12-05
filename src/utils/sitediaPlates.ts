@@ -418,12 +418,12 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
     titleEn: 'TOPOGRAPHY & CONTOURS',
     category: 'CLIMATE & TOPO',
     description:
-      '수치지형도 등고선(1m/5m) 벡터 및 대지 표고차·경사 흐름 분석',
+      '국토지리정보원 DEM 표고 격자에서 그린 등고선 — 간격은 대지 주변 높이차에 맞춰 0.5~10m로 자동 선택',
     sourceLabel: '국토지리정보원 DEM · 수치지형도',
     legends: [
-      { label: '주곡선 (5m Major Contour)', color: '#0a0a0a', ratio: '5M' },
-      { label: '계곡선 (1m Minor Contour)', color: '#78716c', ratio: '1M' },
-      { label: '계획 대지 (Target Site)', color: '#ef4444', ratio: 'EL+14m' },
+      { label: '굵은 등고선 (5개마다)', color: '#0a0a0a', ratio: 'MAJOR' },
+      { label: '등고선 (간격은 높이차에 맞춰 자동)', color: '#78716c', ratio: 'AUTO' },
+      { label: '계획 대지 (Target Site)', color: '#ef4444', ratio: 'SITE' },
     ],
   },
   {
@@ -2045,7 +2045,7 @@ export function renderSiteDiaPlateToCanvas(
     const ppm = gis.pxPerMeter || 1;
     // 9·15시(옅게)를 먼저, 정오(진하게)를 위에 — 정오 그림자가 가려지지 않게
     const hours = plateId === 'sun-shadow' ? [9, 15, 12] : [12];
-    const tones = plateId === 'sun-shadow' ? ['#c9c2ba', '#c9c2ba', '#8f8780'] : ['#b8b1aa'];
+    const tones = plateId === 'sun-shadow' ? ['#e2ddd7', '#e2ddd7', '#aaa29a'] : ['#cdc7c1'];
     hours.forEach((hr, hi) => {
       const sun = sunPosition(lat, lng, WINTER_SOLSTICE_DOY, hr);
       ctx.fillStyle = tones[hi];
