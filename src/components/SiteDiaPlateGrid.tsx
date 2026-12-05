@@ -659,16 +659,16 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             <div className="flex-1" />
             <button
               onClick={handleDownloadBoard}
-              disabled={!!zipProgress || !selectedPlates.length}
+              disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis}
               className="px-4 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-sm font-black whitespace-nowrap"
               title="담은 도판을 A3 가로 한 장(300dpi)으로 묶어 받습니다"
             >
-              {zipProgress ? `만드는 중… ${zipProgress}` : 'A3 보드 한 장 받기'}
+              {zipProgress ? `만드는 중… ${zipProgress}` : isLoadingRealGis ? '자료 불러오는 중…' : 'A3 보드 한 장 받기'}
             </button>
-            <button onClick={handleDownloadAllZip} disabled={!!zipProgress || !selectedPlates.length} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap">
+            <button onClick={handleDownloadAllZip} disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap">
               PNG 낱장 ZIP
             </button>
-            <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress || !selectedPlates.length} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap" title="일러스트레이터에서 편집할 수 있는 벡터">
+            <button onClick={handleDownloadAllSvgZip} disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap" title="일러스트레이터에서 편집할 수 있는 벡터">
               SVG 낱장 ZIP
             </button>
           </div>

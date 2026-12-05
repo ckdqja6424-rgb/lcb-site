@@ -2396,7 +2396,7 @@ export function renderSiteDiaPlateToCanvas(
       /^[A-Z][A-Z\s&/.-]*\(([^)]+)\)$/.test(label)
         ? label.replace(/^.*\(([^)]+)\)$/, '$1')
         : label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '');
-    const box = 12 * u;
+    const box = 13 * u;
     plateMeta.legends.forEach((leg, i) => {
       const lx = 24 * u + i * colW;
       ctx.fillStyle = plateId === 'building-use' ? useCols[i] ?? leg.color : leg.color;
@@ -2408,7 +2408,7 @@ export function renderSiteDiaPlateToCanvas(
       ctx.textAlign = 'left';
       ctx.fillStyle = '#0a0a0a';
       // 칸 너비에 맞춰 글자 크기를 줄임
-      let fs = 11 * u;
+      let fs = 14 * u;
       const label = koLabel(leg.label);
       ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
       const maxW = colW - box - 10 * u;
@@ -2416,7 +2416,7 @@ export function renderSiteDiaPlateToCanvas(
         fs -= 0.5 * u;
         ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
       }
-      ctx.fillText(label, lx + box + 6 * u, legY + 10 * u);
+      ctx.fillText(label, lx + box + 6 * u, legY + 11.5 * u);
     });
   }
 
