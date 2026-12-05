@@ -515,6 +515,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                             <button
                               onClick={() => onToggleLayerVisibility(layer.id)}
                               className="p-0.5 opacity-75 hover:opacity-100"
+                              aria-label={layer.visible ? '레이어 숨기기' : '레이어 보이기'}
+                              title={layer.visible ? '레이어 숨기기' : '레이어 보이기'}
                             >
                               {layer.visible ? (
                                 <Eye className="w-3 h-3" />
@@ -525,6 +527,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                             <button
                               onClick={() => onToggleLayerLock(layer.id)}
                               className="p-0.5 opacity-75 hover:opacity-100"
+                              aria-label={layer.locked ? '레이어 잠금 해제' : '레이어 잠그기'}
+                              title={layer.locked ? '레이어 잠금 해제' : '레이어 잠그기'}
                             >
                               {layer.locked ? (
                                 <Lock className="w-3 h-3" />

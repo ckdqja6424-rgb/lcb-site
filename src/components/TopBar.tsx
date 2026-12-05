@@ -428,6 +428,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             onClick={() => setShowExportDropdown((v) => !v)}
+            aria-label="받기 설정 더 보기"
+            title="받기 설정 더 보기"
             className="px-1.5 py-1.5 bg-white hover:bg-neutral-100 text-neutral-950 border-t border-b border-r border-neutral-950"
           >
             <ChevronDown className="w-4 h-4" />

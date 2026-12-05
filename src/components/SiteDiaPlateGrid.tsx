@@ -103,12 +103,12 @@ const PlateCardCanvas: React.FC<{
       <div className="px-4 py-2.5 border-b border-neutral-950 flex items-center justify-between bg-neutral-50 group-hover:bg-neutral-950 group-hover:text-white transition-colors">
         <div className="flex items-center gap-2">
           <span className="font-mono text-xs font-black">{plate.code}</span>
-          <span className="text-xs font-black uppercase tracking-wider">
-            {plate.titleEn}
+          <span className="text-sm font-black break-keep">
+            {plate.titleKo}
           </span>
         </div>
-        <span className="font-mono text-[10px] opacity-70">
-          {plate.category}
+        <span className="font-mono text-[11px] opacity-60 hidden sm:inline">
+          {plate.titleEn}
         </span>
       </div>
 
@@ -133,28 +133,28 @@ const PlateCardCanvas: React.FC<{
             }}
             className="w-60 py-2.5 px-4 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-black uppercase tracking-wider border border-white transition-colors"
           >
-            OPEN PLATE LAYER IN STUDIO →
+            벡터 편집에서 열기 →
           </button>
-          <span className="text-[11px] text-neutral-300 font-medium text-center">
-            해당 도판 전용 레이어 워크스페이스에서 건물·도로·화살표를 개별 편집합니다
+          <span className="text-xs text-neutral-300 font-medium text-center">
+            건물·도로·화살표를 하나씩 고칠 수 있어요
           </span>
           <button
             onClick={(e) => {
               e.stopPropagation();
               onDownloadPlatePng(plate);
             }}
-            className="mt-2 py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-[11px] font-mono border border-white/50"
+            className="mt-2 py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-xs font-bold border border-white/50"
           >
-            DOWNLOAD HIGH-RES PNG
+            이 도판 PNG 받기
           </button>
           <button
             onClick={(e) => {
               e.stopPropagation();
               onDownloadPlateSvg(plate);
             }}
-            className="py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-[11px] font-mono border border-white/50"
+            className="py-1.5 px-4 bg-transparent hover:bg-white/10 text-white text-xs font-bold border border-white/50"
           >
-            DOWNLOAD SVG (벡터)
+            이 도판 SVG 받기
           </button>
         </div>
       </div>
@@ -162,40 +162,32 @@ const PlateCardCanvas: React.FC<{
       {/* Card Footer Description & Legend */}
       <div className="p-4 flex-1 flex flex-col justify-between bg-white">
         <div>
-          <div className="flex items-center justify-between mb-1">
-            <h4 className="text-sm font-black text-neutral-950">
-              {plate.titleKo}
-            </h4>
-            <span className="font-mono text-[10px] text-neutral-500">
-              PLATE {plate.code} LAYER
-            </span>
-          </div>
-          <p className="text-xs text-neutral-600 leading-relaxed">
+          <p className="text-[13px] text-neutral-600 leading-relaxed">
             {plate.description}
           </p>
         </div>
 
-        <div className="mt-4 pt-3 border-t border-neutral-200 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            {plate.legends.slice(0, 4).map((leg, i) => (
+        <div className="mt-4 pt-3 border-t border-neutral-200 flex items-end justify-between gap-2">
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+            {plate.legends.map((leg, i) => (
               <span
                 key={i}
-                className="inline-flex items-center gap-1.5 text-[10px] font-bold text-neutral-800"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-neutral-800"
               >
                 <span
                   className="w-2.5 h-2.5 border border-neutral-950"
                   style={{ backgroundColor: plate.id === 'building-use' ? (USE_PALETTES[plateStyle.palette] || USE_PALETTES.default).colors[i] ?? leg.color : leg.color }}
                 />
-                <span>{leg.label.split(' ')[0]}</span>
+                <span>{/^[A-Z][A-Z\s&/.-]*\(([^)]+)\)$/.test(leg.label) ? leg.label.replace(/^.*\(([^)]+)\)$/, '$1') : leg.label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '')}</span>
               </span>
             ))}
           </div>
 
           <button
             onClick={() => onOpenInVectorStudio(plate)}
-            className="font-mono text-[11px] font-black text-neutral-950 hover:underline shrink-0"
+            className="text-xs font-black text-neutral-950 hover:underline shrink-0"
           >
-            EDIT PLATE →
+            편집 →
           </button>
         </div>
       </div>
