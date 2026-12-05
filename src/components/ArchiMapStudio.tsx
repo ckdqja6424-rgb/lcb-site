@@ -1673,41 +1673,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     );
   };
 
-  const handleDownloadRhino3dm = () => {
-    const bytes = generateArchiMapRhino3dm(gis, {
-      includeTerrain: true,
-      newMass: {
-        enabled: enableNewMass,
-        floors: newMassFloors,
-        heightMeters: newMassHeightM,
-        setbackRatio: newMassSetbackRatio,
-      },
-    });
-    downloadFile(
-      bytes,
-      `archimap-rhino-model-${radiusMeters}m.3dm`,
-      'application/octet-stream'
-    );
-  };
 
-  const handleDownloadSketchUpSkp = () => {
-    const skpBytes = generateArchiMapSketchUpSkp(gis, {
-      includeTerrain: true,
-      newMass: {
-        enabled: enableNewMass,
-        floors: newMassFloors,
-        heightMeters: newMassHeightM,
-        setbackRatio: newMassSetbackRatio,
-      },
-      customSitePolygon: activeTargetSite.polygon,
-      customSiteOffset: activeTargetSite.offset,
-    });
-    downloadFile(
-      skpBytes,
-      `archimap-sketchup-site-${radiusMeters}m.skp`,
-      'application/vnd.sketchup.skp'
-    );
-  };
+
+
 
   // One-Click A3 Landscape Architectural Presentation Board Generator (2480 x 1754 px)
   const handleDownloadA3PresentationBoard = () => {
@@ -1954,7 +1922,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     bctx.fillStyle = '#ffffff';
     bctx.font = 'bold 16px monospace';
     bctx.fillText(
-      '05 // OFFICIAL KOREA GIS DATA SOURCES (자료 출처와 기준일 · 12종)',
+      '05 // OFFICIAL KOREA GIS DATA SOURCES (자료 출처와 기준일)',
       rx + 18,
       955
     );
@@ -2047,7 +2015,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             onClick={() => setShowSourceModal(true)}
             className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-bold text-amber-300"
           >
-            SOURCE · 자료 출처와 기준일 (12종)
+            자료 출처와 기준일
           </button>
 
           <button
@@ -2073,7 +2041,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              2D PLAN
+              2D 평면
             </button>
             <button
               onClick={() => setViewMode('3d-iso')}
@@ -2083,7 +2051,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              3D MASS
+              3D 매스
             </button>
             <button
               onClick={() => {
@@ -2096,7 +2064,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              3D EXPLODE
+              3D 분해
             </button>
           </div>
 
@@ -2115,25 +2083,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             A3 분석보드
           </button>
           <button
-            onClick={handleDownloadRhino3dm}
-            className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-neutral-950 text-[11px] font-black"
-            title="라이노 3D 모델 (.3DM)"
-          >
-            라이노 (.3DM)
-          </button>
-          <button
             onClick={handleDownloadRhino3dDxf}
             className="px-2.5 py-1 bg-amber-500/90 hover:bg-amber-400 text-neutral-950 text-[11px] font-black"
-            title="라이노/캐드 3D (.DXF 서피스/매스)"
+            title="라이노·스케치업·캐드에서 가져오기(Import) 가능한 3D DXF"
           >
-            3D (.DXF)
-          </button>
-          <button
-            onClick={handleDownloadSketchUpSkp}
-            className="px-2.5 py-1 bg-red-600 hover:bg-red-500 text-white text-[11px] font-black"
-            title="스케치업 3D 모델 파일 (.SKP) 다운로드"
-          >
-            스케치업 (.SKP)
+            3D DXF (라이노·스케치업)
           </button>
           <button
             onClick={handleDownload3dObj}
@@ -2153,7 +2107,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] text-neutral-400">
-                TARGET SITE (대한민국)
+                대상 대지
               </span>
               <span className="font-mono text-[10px] text-emerald-400 font-bold">
                 {isLoadingGis ? 'GIS 동기화중...' : `건물 ${gis.buildings.length}동 · 필지 ${gis.parcels.length}필지`}
@@ -2181,7 +2135,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           {/* 01. AREA */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-              AREA · 분석 영역 및 반경
+              분석 영역 · 반경
             </div>
             <div className="grid grid-cols-3 gap-1">
               {(
@@ -2225,7 +2179,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                DATE · TIME (태양시·일영)
+                날짜 · 시각 (태양 위치·그림자)
               </span>
               <span className="font-mono text-[10px] text-amber-400 font-bold">
                 고도 {solarPos.altitudeDeg}° / 방위 {solarPos.azimuthDeg}°
@@ -2309,7 +2263,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold text-red-400 uppercase">
-                ★ 계획 매스 볼륨 (DESIGN MASS)
+                ★ 계획 매스 볼륨 
               </span>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <span className="text-[10px] text-neutral-400">활성화</span>
@@ -2515,7 +2469,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           {/* 05. LAYER — 세부 레이어 ON/OFF */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-1.5">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase mb-1">
-              LAYER TREE · 세부 레이어 토글
+              레이어 켜기·끄기
             </div>
             {(
               [
@@ -2581,7 +2535,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[11px] text-neutral-400">
-                  기울기(PITCH)
+                  기울기
                 </span>
                 <input
                   type="range"
@@ -2597,7 +2551,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               </div>
               <div className="flex items-center gap-2 border-l border-neutral-700 pl-3">
                 <span className="font-mono text-[11px] text-neutral-400">
-                  ZOOM
+                  확대
                 </span>
                 <button
                   onClick={() => setZoom3d((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))}
@@ -2707,13 +2661,13 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           <div className="grid grid-cols-4 border-b border-neutral-800 bg-neutral-950 text-[10px] font-mono font-bold">
             {(
               [
-                { id: 'diagram', label: '01 DIAGRAM' },
-                { id: 'analysis', label: '02 ANALYSIS (17)' },
-                { id: 'explode', label: '03 EXPLODE 3D' },
-                { id: 'ratios', label: '04 RATIOS 통계' },
-                { id: 'section', label: '05 SECTION 단면' },
-                { id: 'laser', label: '06 LASER CUT' },
-                { id: 'report', label: '07 SITE REPORT' },
+                { id: 'diagram', label: '01 다이어그램' },
+                { id: 'analysis', label: '02 환경분석 (17)' },
+                { id: 'explode', label: '03 3D 분해' },
+                { id: 'ratios', label: '04 통계' },
+                { id: 'section', label: '05 단면' },
+                { id: 'laser', label: '06 레이저 커팅' },
+                { id: 'report', label: '07 대지 리포트' },
               ] as { id: RightDockTab; label: string }[]
             ).map((t) => (
               <button
@@ -2743,7 +2697,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-4">
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    SELECTED BUILDING · 건축물대장 8대 속성 (국토부 dt_d198)
+                    선택한 건물 · 건축물대장 8대 속성 (국토부 dt_d198)
                   </div>
                   {selectedBuilding ? (
                     <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -2815,7 +2769,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 {/* Selected Parcel Inspector */}
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-emerald-400 uppercase">
-                    SELECTED PARCEL · 연속지적도·토지특성 6대 속성 (dt_d194)
+                    선택한 필지 · 연속지적도·토지특성 6대 속성 (dt_d194)
                   </div>
                   {selectedParcel ? (
                     <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -2918,7 +2872,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                    17 ENVIRONMENTAL SIMULATIONS
+                    환경 분석 17종
                   </span>
                   {activeEnvId !== 'none' && (
                     <button
@@ -2978,7 +2932,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-4">
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-3">
                   <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    3D EXPLODED AXONOMETRIC · 층별 수직 분해도
+                    3D 분해 액소노메트릭 · 층별 수직 분해도
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
                     건축물대장 지상 층수(`ground_floor_co`)와 실측 높이(`buld_hg`)를 기반으로 각 건축물의 층별 슬래브를 수직 분리하여 프로그램 볼륨을 시각화합니다.
@@ -3030,43 +2984,31 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                    3D MODELING &amp; PRESENTATION EXPORT (SKETCHUP / RHINO / A3 BOARD)
+                    3D 모델 · 보드 받기 — 스케치업·라이노는 DXF/OBJ를 가져오기(Import)로 여세요
                   </div>
-                  <button
-                    onClick={handleDownloadSketchUpSkp}
-                    className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase"
-                  >
-                    DOWNLOAD SKETCHUP 3D MODEL (.SKP)
-                  </button>
-                  <button
-                    onClick={handleDownloadRhino3dm}
-                    className="w-full py-2.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black text-xs uppercase"
-                  >
-                    DOWNLOAD RHINO 3D MODEL (.3DM)
-                  </button>
                   <button
                     onClick={handleDownloadRhino3dDxf}
                     className="w-full py-2 bg-amber-500/90 hover:bg-amber-400 text-neutral-950 font-black text-xs uppercase"
                   >
-                    DOWNLOAD RHINO / CAD 3D (.DXF 레이어별 매스)
+                    3D DXF 받기 (레이어별 매스)
                   </button>
                   <button
                     onClick={handleDownload3dObj}
                     className="w-full py-2 bg-white hover:bg-neutral-200 text-neutral-950 font-black text-xs uppercase"
                   >
-                    DOWNLOAD 3D .OBJ MESH (범용 3D 메쉬)
+                    3D OBJ 받기 (범용 메시)
                   </button>
                   <button
                     onClick={handleDownloadViewportSvg}
                     className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase"
                   >
-                    DOWNLOAD 2D/3D LAYERED VECTOR (.SVG 일러스트레이터용)
+                    레이어별 SVG 받기 (일러스트레이터용)
                   </button>
                   <button
                     onClick={handleDownloadA3PresentationBoard}
                     className="w-full py-2 bg-sky-500 hover:bg-sky-400 text-neutral-950 font-black text-xs uppercase"
                   >
-                    DOWNLOAD A3 PRESENTATION BOARD (.PNG 종합도판)
+                    A3 분석 보드 받기 (PNG)
                   </button>
                   <button
                     onClick={handleDownload3dStl}
@@ -3137,7 +3079,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-sky-400 uppercase">
-                    BUILDING AGE · 준공연도 노후도 분포
+                    건물 연대 · 준공연도 노후도 분포
                   </div>
                   {Object.entries(siteStats.yearBins).map(([label, cnt]) => {
                     const pct = Math.round(
@@ -3170,7 +3112,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                      SITE SECTION A-A&apos; · 대지 지형·건물 단면도
+                      대지 단면 A-A&apos; · 대지 지형·건물 단면도
                     </span>
                     <span className="font-mono text-[10px] text-neutral-400">
                       고저차 {sectionProfile.elevDiffM}m
@@ -3305,7 +3247,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-4">
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-3">
                   <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    LASER CUTTING GENERATOR · 건축 모형 콘타·매스 도면
+                    레이저 커팅 · 건축 모형 콘타·매스 도면
                   </div>
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
                     국토지리정보원 수치지형도 등고선과 건물 바닥 슬롯을 레이저커팅 규격(RED=절단, BLUE=도로 각인, GREEN=건물 슬롯)으로 자동 배치합니다.
@@ -3378,7 +3320,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     onClick={handleDownloadLaserSvg}
                     className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase"
                   >
-                    DOWNLOAD LASER CUTTING SHEET (.SVG)
+                    레이저 커팅 시트 받기 (SVG)
                   </button>
                 </div>
               </div>
@@ -3389,7 +3331,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               <div className="space-y-4">
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    COMPREHENSIVE SITE DOSSIER · 대한민국 법정 대지분석 요약
+                    종합 대지 리포트 · 대한민국 법정 대지분석 요약
                   </div>
                   <div className="space-y-1.5 text-[11px]">
                     <div className="flex justify-between border-b border-neutral-800 pb-1">
@@ -3441,7 +3383,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 {/* Official 12-Row Data Sources Table */}
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-white uppercase">
-                    자료 출처와 기준일 (대한민국 공공·공간정보 12종)
+                    자료 출처와 기준일 (대한민국 공공·공간정보)
                   </div>
                   <div className="divide-y divide-neutral-800">
                     {KOREA_OFFICIAL_DATA_SOURCES.map((row, idx) => (
