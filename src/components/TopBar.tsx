@@ -1,3 +1,4 @@
+import { SITEDIA_PLATES } from '../utils/sitediaPlates';
 import React, { useRef, useState } from 'react';
 import {
   Undo2,
@@ -117,7 +118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                SELECT SITE · 대지 지정
+                대지 지정
               </div>
               <div className="text-[10px] text-neutral-500 group-hover:text-neutral-300 truncate max-w-[160px] mt-0.5 leading-none">
                 {currentAddress || '주소 검색 및 구도 지정'}
@@ -145,7 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                ANALYSIS & DIAGRAMS
+                분석 · 도판 받기
               </div>
               <div
                 className={`text-[10px] mt-0.5 leading-none ${
@@ -154,7 +155,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                대지분석 리포트 · 12종 도판
+                대지 개요 · 도판 {SITEDIA_PLATES.length}장 · PNG/SVG
               </div>
             </div>
           </button>
@@ -179,7 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                VECTOR STUDIO
+                벡터 편집
               </div>
               <div
                 className={`text-[10px] mt-0.5 leading-none ${
@@ -188,7 +189,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                개별 벡터 편집 · 레이어 추출
+                도판 한 장을 열어 직접 수정
               </div>
             </div>
           </button>
@@ -213,7 +214,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                ARCHIMAP · 3D &amp; 17 환경분석
+                3D · 환경분석 (고급)
               </div>
               <div
                 className={`text-[10px] mt-0.5 leading-none ${
@@ -222,7 +223,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                빌딩 8종 · 지적 6종 · 단면 · 3D/레이저
+                건물·지적 상세 · 단면 · 3D
               </div>
             </div>
           </button>
@@ -254,8 +255,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Center: Studio Controls (Visible in Editor Mode) */}
-      <div className="flex items-center gap-2">
+      {/* Center: Studio Controls (편집 화면에서만) */}
+      <div className={`items-center gap-2 ${workspaceView === 'editor' ? 'flex' : 'hidden'}`}>
         <input
           ref={fileInputRef}
           type="file"
@@ -408,8 +409,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Right: Pure Layered Vector Export (SVG / DXF / PNG) */}
-      <div className="flex items-center gap-2 relative">
+      {/* Right: Pure Layered Vector Export (편집 화면에서만) */}
+      <div className={`items-center gap-2 relative ${workspaceView === 'editor' ? 'flex' : 'hidden'}`}>
         <button
           onClick={onExportSvg}
           className="px-3.5 py-1.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider border border-neutral-950 transition-colors"

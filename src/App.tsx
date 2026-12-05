@@ -896,7 +896,7 @@ export const App: React.FC = () => {
       showToast(
         `SITE SYNCED // [${payload.address}] (${payload.lat.toFixed(
           4
-        )}°N, ${payload.lng.toFixed(4)}°E) 실제 위치 기반 12종 분석 도판 생성 완료`
+        )}°N, ${payload.lng.toFixed(4)}°E) 실제 위치 기반 분석 도판 생성 완료`
       );
     },
     [loadUnderlayImageFromUrl, saveHistorySnapshot, showToast]

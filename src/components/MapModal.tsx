@@ -730,7 +730,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   className="accent-neutral-950"
                 />
                 <span className="text-xs font-bold text-neutral-950">
-                  대지 분석 리포트 및 12종 순수 벡터 도판 자동 생성
+                  대지 분석 리포트와 벡터 도판 자동 생성
                 </span>
               </label>
             </div>
@@ -839,7 +839,7 @@ export const MapModal: React.FC<MapModalProps> = ({
             {/* Modal Footer */}
             <div className="px-6 py-4 bg-white border-t border-neutral-950 flex items-center justify-between">
               <div className="font-mono text-xs text-neutral-600">
-                지정된 대지의 도시·환경·건물 데이터를 분석하여 12종 도판 및 개별 선택형 벡터를 생성합니다.
+                지정된 대지의 도시·환경·건물 데이터를 분석하여 도판과 개별 선택형 벡터를 생성합니다.
               </div>
 
               <div className="flex items-center gap-2">

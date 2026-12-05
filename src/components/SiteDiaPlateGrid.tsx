@@ -453,20 +453,20 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
                   onClick={onOpenArchiMapStudio}
                   className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white text-xs font-black uppercase tracking-wider transition-colors"
                 >
-                  ARCHIMAP 2D/3D · 17종 환경분석 열기 →
+                  3D · 환경분석 열기 →
                 </button>
               )}
               <button
                 onClick={onOpenMapModal}
                 className="px-4 py-2 bg-white hover:bg-neutral-200 text-neutral-950 text-xs font-black uppercase tracking-wider transition-colors"
               >
-                CHANGE SITE LOCATION (대지 재지정)
+                대지 다시 지정
               </button>
               <button
                 onClick={handleDownloadDxf}
                 className="px-4 py-2 bg-transparent hover:bg-white/10 text-white border border-white text-xs font-mono font-bold uppercase transition-colors"
               >
-                EXPORT .DXF BASE
+                DXF 베이스 받기 (CAD)
               </button>
             </div>
           </div>
