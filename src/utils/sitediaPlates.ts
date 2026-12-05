@@ -42,7 +42,8 @@ export type SiteDiaPlateId =
   | 'land-use-status'
   | 'road-frontage'
   | 'parcel-shape'
-  | 'amenity-poi';
+  | 'amenity-poi'
+  | 'nolli-map';
 
 export type PlateFrameShape = 'circle' | 'square';
 
@@ -590,6 +591,21 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       { label: '정류장·역', color: '#0a0a0a', ratio: 'TRANSIT' },
     ],
   },
+  {
+    id: 'nolli-map',
+    code: '21',
+    titleKo: '놀리맵 · 공공 영역',
+    titleEn: 'NOLLI MAP',
+    category: 'MASS & USE',
+    description: '잠바티스타 놀리(1748)의 방식대로 사유 건물만 검게 칠하고, 가로·광장과 공공·문화·교육 건물은 비워 누구나 들어갈 수 있는 영역을 하나로 읽는 도판 — 건축물대장 용도 기준',
+    sourceLabel: '건축물대장 주용도 · VWorld 건축물 외곽선',
+    legends: [
+      { label: '사유 건물 (Private)', color: '#0a0a0a', ratio: 'PRIVATE' },
+      { label: '공공·문화·교육 건물 (Public)', color: '#ffffff', ratio: 'PUBLIC' },
+      { label: '용도 미상', color: '#9ca3af', ratio: 'N/A' },
+      { label: '계획 대지 (Target Site)', color: '#ef4444', ratio: 'SITE' },
+    ],
+  },
 ];
 
 function parcelAttrColor(plateId: SiteDiaPlateId, q: RealGisParcel): string | null {
@@ -723,6 +739,10 @@ export function getBuildingColorForPlate(
     }
     case 'void-ground':
       return { fill: '#ffffff', stroke: '#ffffff' };
+    case 'nolli-map':
+      if (b.useIdx === 3) return { fill: '#ffffff', stroke: '#0a0a0a' };
+      if (b.useIdx < 0) return { fill: '#9ca3af', stroke: '#6b7280' };
+      return { fill: '#0a0a0a', stroke: '#0a0a0a' };
     case 'building-density':
       return { fill: 'rgba(255,255,255,0)', stroke: 'rgba(10,10,10,0.45)' };
     case 'building-footprint': {
@@ -764,6 +784,9 @@ export function getRoadStyleForPlate(
   }
   if (plateId === 'void-ground') {
     return { stroke: '#262626', opacity: 0.9 };
+  }
+  if (plateId === 'nolli-map') {
+    return { stroke: '#ffffff', opacity: 1 };
   }
   if (tier === 'arterial' || tier === 'collector') {
     return { stroke: '#d6d3d1', opacity: 0.88 };
