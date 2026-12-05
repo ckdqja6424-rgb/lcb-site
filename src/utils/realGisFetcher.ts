@@ -53,6 +53,8 @@ export interface RealGisBuilding {
   floorsEstimated?: boolean;
   undergroundFloors: number; // 지하 층수
   heightMeters: number; // 실제 건물 높이 (m)
+  /** 높이·층수 원자료가 모두 없어 형상용으로 추정한 높이면 true */
+  heightEstimated?: boolean;
   year: number; // 준공연도 (0 = 미상)
   useConfirmDate?: string; // 사용승인일 (YYYY-MM-DD)
   footprintAreaSqm: number; // 건축면적 (㎡)
@@ -1999,6 +2001,7 @@ export async function fetchRealSiteGisData(
         const floors = floorsEstimated ? (w * h > 900 ? 4 : 2) : groFlo;
 
         const rawHeight = parseFloat(String(props.buld_hg || ''));
+        const heightEstimated = !(!isNaN(rawHeight) && rawHeight > 2) && floorsEstimated;
         const heightMeters =
           !isNaN(rawHeight) && rawHeight > 2
             ? +rawHeight.toFixed(1)
@@ -2090,6 +2093,7 @@ export async function fetchRealSiteGisData(
           floorsEstimated,
           undergroundFloors: undFlo,
           heightMeters,
+          heightEstimated,
           year,
           useConfirmDate: rawDate || undefined,
           footprintAreaSqm,

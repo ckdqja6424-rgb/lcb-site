@@ -18,6 +18,7 @@ import {
   getCachedOrFallbackGisData,
   isPointInPolygon,
 } from './realGisFetcher';
+import { sunPosition, shadowOffsetMeters, WINTER_SOLSTICE_DOY, SUMMER_SOLSTICE_DOY } from './solar';
 
 export type SiteDiaPlateId =
   | 'oma-axon-mass'
@@ -432,7 +433,7 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
     titleEn: 'SOLAR PATH & SHADOW STUDY',
     category: 'CLIMATE & TOPO',
     description:
-      '위경도 기반 하지(76°)·동지(29°) 태양 궤적 및 오전/오후 실제 건물 그림자 벡터',
+      '대지 위경도로 계산한 하지·동지 태양 궤적(평면 투영)과 동지 9·12·15시 건물 그림자 — 높이 자료가 없는 건물은 그림자 생략',
     sourceLabel: 'KASI 태양고도 알고리즘',
     legends: [
       { label: '태양 궤적 (Solstice Arc)', color: '#f59e0b', ratio: 'SUN' },
@@ -2039,28 +2040,53 @@ export function renderSiteDiaPlateToCanvas(
     ctx.restore();
   });
 
+  // 3. 실제 태양 위치로 계산한 그림자 (동지 기준) — 건물보다 먼저 그림
+  if (plateId === 'sun-shadow' || plateId === 'oma-axon-mass') {
+    const ppm = gis.pxPerMeter || 1;
+    // 9·15시(옅게)를 먼저, 정오(진하게)를 위에 — 정오 그림자가 가려지지 않게
+    const hours = plateId === 'sun-shadow' ? [9, 15, 12] : [12];
+    const tones = plateId === 'sun-shadow' ? ['#c9c2ba', '#c9c2ba', '#8f8780'] : ['#b8b1aa'];
+    hours.forEach((hr, hi) => {
+      const sun = sunPosition(lat, lng, WINTER_SOLSTICE_DOY, hr);
+      ctx.fillStyle = tones[hi];
+      gis.buildings.forEach((b) => {
+        const h = b.heightEstimated ? 0 : b.heightMeters > 0 ? b.heightMeters : b.floorsEstimated ? 0 : b.floors * 3.3;
+        if (!h) return;
+        const off = shadowOffsetMeters(h, sun);
+        if (!off) return;
+        const dx = Math.max(-250, Math.min(250, off.dx * ppm));
+        const dy = Math.max(-250, Math.min(250, off.dy * ppm));
+        const pts = b.points && b.points.length >= 3
+          ? b.points
+          : [{ x: -b.w / 2, y: -b.h / 2 }, { x: b.w / 2, y: -b.h / 2 }, { x: b.w / 2, y: b.h / 2 }, { x: -b.w / 2, y: b.h / 2 }];
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        if (!(b.points && b.points.length >= 3)) ctx.rotate((b.angle * Math.PI) / 180);
+        // 각 변을 그림자 방향으로 쓸어낸 사각형 + 옮긴 외곽선 = 그림자 영역
+        // 변마다 따로 채움 — 한 경로로 합치면 앞·뒷면 사각형의 감김 방향이 서로 상쇄됨
+        pts.forEach((pt, i) => {
+          const q = pts[(i + 1) % pts.length];
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y);
+          ctx.lineTo(q.x, q.y);
+          ctx.lineTo(q.x + dx, q.y + dy);
+          ctx.lineTo(pt.x + dx, pt.y + dy);
+          ctx.closePath();
+          ctx.fill();
+        });
+        ctx.beginPath();
+        pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x + dx, pt.y + dy) : ctx.lineTo(pt.x + dx, pt.y + dy)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      });
+    });
+  }
+
   // 3. Real Buildings + Shadows
   gis.buildings.forEach((b) => {
     ctx.save();
     ctx.translate(b.x, b.y);
-
-    if (plateId === 'sun-shadow' || plateId === 'oma-axon-mass') {
-      const sh = Math.min(28, b.floors * 2.4);
-      ctx.fillStyle = 'rgba(10, 10, 10, 0.18)';
-      if (b.points && b.points.length >= 3) {
-        ctx.beginPath();
-        b.points.forEach((pt, idx) => {
-          const sx = pt.x + sh * 0.45;
-          const sy = pt.y - sh * 0.65;
-          if (idx === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        });
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.fillRect(-b.w / 2 + sh * 0.45, -b.h / 2 - sh * 0.65, b.w, b.h);
-      }
-    }
 
     const { fill, stroke } = getBuildingColorForPlate(b, plateId, st.palette);
     ctx.fillStyle = fill;
@@ -2122,13 +2148,44 @@ export function renderSiteDiaPlateToCanvas(
 
   // 5. Analytical Overlays
   if (plateId === 'oma-axon-mass' || plateId === 'sun-shadow') {
-    ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 2.8;
-    ctx.setLineDash([8, 5]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 195, Math.PI * 0.12, Math.PI * 0.88);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // 태양 궤적 평면 투영: 중심=천정, 반지름 300=지평선, 방향=방위각
+    const R = 300;
+    const proj = (sp: { altitudeDeg: number; azimuthDeg: number }) => {
+      const r = R * (1 - sp.altitudeDeg / 90);
+      const a = (sp.azimuthDeg * Math.PI) / 180;
+      return { x: Math.sin(a) * r, y: -Math.cos(a) * r };
+    };
+    [
+      { doy: SUMMER_SOLSTICE_DOY, label: '하지' },
+      { doy: WINTER_SOLSTICE_DOY, label: '동지' },
+    ].forEach(({ doy, label }) => {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash(doy === WINTER_SOLSTICE_DOY ? [] : [8, 5]);
+      ctx.beginPath();
+      let started = false;
+      let noon: { x: number; y: number } | null = null;
+      for (let m = 4 * 60; m <= 20 * 60; m += 10) {
+        const sp = sunPosition(lat, lng, doy, m / 60);
+        if (sp.altitudeDeg < 0) continue;
+        const q = proj(sp);
+        if (!started) { ctx.moveTo(q.x, q.y); started = true; } else ctx.lineTo(q.x, q.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // 정오 지점 표기
+      const sn = sunPosition(lat, lng, doy, 12.3);
+      noon = proj(sn);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(noon.x, noon.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.font = `700 13px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`${label} ${sn.altitudeDeg.toFixed(0)}°`, noon.x, noon.y + 20);
+      ctx.textAlign = 'left';
+    });
   }
 
   if (plateId === 'oma-axon-mass' || plateId === 'transit-walk') {
