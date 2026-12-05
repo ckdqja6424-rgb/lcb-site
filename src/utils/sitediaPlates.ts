@@ -2360,54 +2360,63 @@ export function renderSiteDiaPlateToCanvas(
   if (includeHeaderAndLegend && st.showTitle) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0a0a0a';
-    ctx.font = `800 11px monospace`;
-    ctx.fillText(`PLATE ${plateMeta.code} // ${plateMeta.titleEn}`, 24, 28);
+    ctx.font = `800 ${11 * u}px monospace`;
+    ctx.fillText(`PLATE ${plateMeta.code} // ${plateMeta.titleEn}`, 24 * u, 28 * u);
 
-    ctx.font = `800 18px ${FONT_FAMILY}`;
-    ctx.fillText(plateMeta.titleKo, 24, 50);
+    ctx.font = `800 ${18 * u}px ${FONT_FAMILY}`;
+    ctx.fillText(plateMeta.titleKo, 24 * u, 50 * u);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#525252';
-    ctx.font = `600 10px monospace`;
+    ctx.font = `600 ${10 * u}px monospace`;
     ctx.fillText(
       `R=${radiusMeters}M | ${lat.toFixed(4)}N ${lng.toFixed(4)}E`,
-      W - 24,
-      28
+      W - 24 * u,
+      28 * u
     );
     ctx.fillStyle = '#737373';
-    ctx.font = `500 11px ${FONT_FAMILY}`;
-    ctx.fillText(address, W - 24, 48);
+    ctx.font = `500 ${11 * u}px ${FONT_FAMILY}`;
+    ctx.fillText(address, W - 24 * u, 48 * u);
   }
 
   if (includeHeaderAndLegend && st.showLegend) {
-    const legY = H - 46;
+    const legY = H - 46 * u;
     ctx.strokeStyle = '#0a0a0a';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = u;
     ctx.beginPath();
-    ctx.moveTo(24, legY - 12);
-    ctx.lineTo(W - 24, legY - 12);
+    ctx.moveTo(24 * u, legY - 12 * u);
+    ctx.lineTo(W - 24 * u, legY - 12 * u);
     ctx.stroke();
 
     const count = plateMeta.legends.length;
-    const colW = (W - 48) / count;
+    const colW = (W - 48 * u) / count;
     const useCols = (USE_PALETTES[st.palette] || USE_PALETTES.default).colors;
+    // "ENGLISH (한글)" → 한글, "한글 (English)" → 한글
+    const koLabel = (label: string) =>
+      /^[A-Z][A-Z\s&/.-]*\(([^)]+)\)$/.test(label)
+        ? label.replace(/^.*\(([^)]+)\)$/, '$1')
+        : label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '');
+    const box = 12 * u;
     plateMeta.legends.forEach((leg, i) => {
-      const lx = 24 + i * colW;
+      const lx = 24 * u + i * colW;
       ctx.fillStyle = plateId === 'building-use' ? useCols[i] ?? leg.color : leg.color;
       ctx.strokeStyle = '#0a0a0a';
-      ctx.lineWidth = 1;
-      ctx.fillRect(lx, legY, 12, 12);
-      ctx.strokeRect(lx, legY, 12, 12);
+      ctx.lineWidth = u;
+      ctx.fillRect(lx, legY, box, box);
+      ctx.strokeRect(lx, legY, box, box);
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#0a0a0a';
-      ctx.font = `700 10px ${FONT_FAMILY}`;
-      ctx.fillText(leg.label, lx + 18, legY + 10);
-      if (leg.ratio) {
-        ctx.fillStyle = '#737373';
-        ctx.font = `600 9px monospace`;
-        ctx.fillText(leg.ratio, lx + 18, legY + 23);
+      // 칸 너비에 맞춰 글자 크기를 줄임
+      let fs = 11 * u;
+      const label = koLabel(leg.label);
+      ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
+      const maxW = colW - box - 10 * u;
+      while (fs > 7 * u && ctx.measureText(label).width > maxW) {
+        fs -= 0.5 * u;
+        ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
       }
+      ctx.fillText(label, lx + box + 6 * u, legY + 10 * u);
     });
   }
 
