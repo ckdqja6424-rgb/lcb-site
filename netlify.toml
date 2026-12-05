@@ -1,0 +1,11 @@
+[[redirects]]
+  from = "/vworld-api/*"
+  to = "https://api.vworld.kr/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/overpass-api/*"
+  to = "https://overpass-api.de/:splat"
+  status = 200
+  force = true

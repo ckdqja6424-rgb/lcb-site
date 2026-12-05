@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/vworld-api/:path*",
+      "destination": "https://api.vworld.kr/:path*"
+    },
+    {
+      "source": "/overpass-api/:path*",
+      "destination": "https://overpass-api.de/:path*"
+    }
+  ]
+}
