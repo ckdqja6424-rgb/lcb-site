@@ -869,6 +869,9 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             </div>
             <button onClick={() => setSelectedIds(RECOMMENDED_IDS)} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">추천 {RECOMMENDED_IDS.length}장으로</button>
             <button onClick={() => setSelectedIds([])} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">모두 빼기</button>
+            {selectedPlates.length === 0 && (
+              <span className="text-xs font-bold text-amber-700 whitespace-nowrap">← 아래 도판 카드의 체크박스로 담으면 받기 버튼이 켜져요</span>
+            )}
             <div className="flex-1" />
             <button
               onClick={handleDownloadBoard}
@@ -884,7 +887,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               className="px-3.5 py-1.5 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-50 text-white text-sm font-black whitespace-nowrap"
               title="담은 도판을 한 페이지에 한 장씩 고해상도 A3 다중 페이지 PDF 문서로 묶어 받습니다"
             >
-              다중페이지 PDF
+              PDF (한 장씩)
             </button>
             <button onClick={handleDownloadAllZip} disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap">
               PNG 낱장 ZIP

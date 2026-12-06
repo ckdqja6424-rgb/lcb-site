@@ -865,6 +865,15 @@ export const MapModal: React.FC<MapModalProps> = ({
     onClose,
   ]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDrawingCustomPoly) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isDrawingCustomPoly, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -873,27 +882,49 @@ export const MapModal: React.FC<MapModalProps> = ({
         {/* Modal Header (BIG/OMA Stark Black Bar) */}
         <div className="px-6 py-4 bg-neutral-950 text-white flex items-center justify-between">
           <div>
-            <div className="font-mono text-[10px] tracking-[0.2em] text-neutral-400 uppercase">
-              STEP 01 // SITE DESIGNATION & VWORLD GIS LINK
-            </div>
-            <h2 className="text-base font-black tracking-tight mt-0.5">
+            <h2 className="text-lg font-black tracking-tight">
               분석할 대지를 지정하세요
             </h2>
-            <p className="text-[11px] text-neutral-400 mt-0.5">
-              ① 주소 검색 또는 지도에서 필지 클릭 (Shift+클릭으로 합필) → ② 오른쪽 아래 실행 버튼
-            </p>
+            <ol className="flex items-center gap-1.5 mt-2 text-[11px]">
+              {[
+                { n: 1, label: '주소 검색', done: selectedAddress.trim().length > 0 },
+                { n: 2, label: '지도에서 필지 클릭', done: pickedMapParcels.length > 0 },
+                { n: 3, label: '분석 시작', done: false },
+              ].map((st, i, arr) => {
+                const active = !st.done && (i === 0 || arr[i - 1].done);
+                return (
+                  <li key={st.n} className="flex items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+                        st.done
+                          ? 'bg-emerald-500 border-emerald-500 text-neutral-950 font-bold'
+                          : active
+                          ? 'bg-white border-white text-neutral-950 font-bold'
+                          : 'border-neutral-600 text-neutral-400'
+                      }`}
+                    >
+                      <span>{st.done ? '✓' : st.n}</span>
+                      <span>{st.label}</span>
+                    </span>
+                    {i < arr.length - 1 && <span className="text-neutral-600">→</span>}
+                  </li>
+                );
+              })}
+            </ol>
           </div>
 
           <div className="flex items-center gap-3">
             <button
               onClick={onClose}
-              className="font-mono text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-400"
+              className="text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-400"
               title="지정하지 않고 예시 대지(성수동2가 315-71)로 둘러봅니다"
             >
               예시 대지로 둘러보기
             </button>
             <button
               onClick={onClose}
+              aria-label="닫기"
+              title="닫기 (Esc)"
               className="p-1.5 bg-white text-neutral-950 hover:bg-neutral-200 transition-colors"
             >
               <X className="w-4 h-4" />
@@ -909,8 +940,9 @@ export const MapModal: React.FC<MapModalProps> = ({
               {/* VWorld Address Search Form + Current GPS Button */}
               <form onSubmit={handleSearchAddress}>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="block font-mono text-[10px] font-bold text-neutral-500 uppercase tracking-wider">
-                    01 // SEARCH PARCEL OR ROAD ADDRESS
+                  <label className="block text-xs font-black text-neutral-950">
+                    <span className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded-full bg-neutral-950 text-white text-[10px]">1</span>
+                    주소로 찾기
                   </label>
                   <button
                     type="button"
@@ -930,8 +962,8 @@ export const MapModal: React.FC<MapModalProps> = ({
                       onChange={(e) => setSearchQuery(e.target.value)}
                       autoFocus
                       onFocus={(e) => e.currentTarget.select()}
-                      placeholder="지번 또는 도로명 주소 입력..."
-                      className="w-full pl-9 pr-3 py-2 bg-white text-xs font-bold text-neutral-950 focus:outline-none"
+                      placeholder="예) 성수동2가 315-71 · 테헤란로 152"
+                      className="w-full pl-9 pr-3 py-2.5 bg-white text-sm font-bold text-neutral-950 focus:outline-none"
                     />
                   </div>
                   <button
@@ -942,7 +974,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                     {isSearching && (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     )}
-                    <span>SEARCH</span>
+                    <span>검색</span>
                   </button>
                 </div>
                 {searchNotice && (
@@ -953,14 +985,14 @@ export const MapModal: React.FC<MapModalProps> = ({
               </form>
 
               {/* Cadastral WMS (LP_PA_CBND_BUBUN) Overlay Toggle */}
-              <div className="p-3.5 bg-neutral-100 border border-neutral-950 space-y-2.5">
+              <div className="p-3 bg-neutral-50 border border-neutral-300 space-y-2">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="text-xs font-black text-neutral-950">
-                      브이월드 연속지적도 (LP_PA_CBND_BUBUN)
+                      지적도 경계선
                     </div>
                     <div className="text-[10px] text-neutral-600">
-                      항공사진/백지도 위 필지 경계선 WMS 오버레이
+                      필지 경계를 지도 위에 겹쳐 보여 줍니다
                     </div>
                   </div>
                   <button
@@ -972,14 +1004,14 @@ export const MapModal: React.FC<MapModalProps> = ({
                         : 'bg-white text-neutral-950'
                     }`}
                   >
-                    {showCadastralOverlay ? 'ON' : 'OFF'}
+                    {showCadastralOverlay ? '켬' : '끔'}
                   </button>
                 </div>
 
                 {showCadastralOverlay && (
                   <div>
                     <div className="flex justify-between font-mono text-[10px] text-neutral-600 mb-1">
-                      <span>CADASTRAL OPACITY</span>
+                      <span>선 진하기</span>
                       <span>{Math.round(cadastralOpacity * 100)}%</span>
                     </div>
                     <input
@@ -998,15 +1030,26 @@ export const MapModal: React.FC<MapModalProps> = ({
               </div>
 
               {/* Selected Site Coordinates & Live Picked Parcel Summary */}
-              <div className="p-3.5 bg-white border border-neutral-950 space-y-1.5">
-                <div className="flex items-center justify-between font-mono text-[10px] text-neutral-500 font-bold">
-                  <span>DESIGNATED TARGET SITE</span>
-                  <span>ZOOM LV.{zoomLevel}</span>
+              <div
+                className={`p-3.5 border-2 space-y-1.5 ${
+                  pickedMapParcels.length > 0 ? 'border-red-600 bg-red-50/40' : 'border-dashed border-neutral-400 bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-black text-neutral-950">
+                  <span>
+                    <span className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded-full bg-neutral-950 text-white text-[10px]">2</span>
+                    선택한 대지
+                  </span>
+                  {pickedMapParcels.length > 0 ? (
+                    <span className="text-[10px] font-bold text-emerald-700">✓ 필지 선택됨</span>
+                  ) : (
+                    <span className="text-[10px] font-bold text-amber-700">지도에서 필지를 클릭하세요</span>
+                  )}
                 </div>
                 <div className="text-xs font-black text-neutral-950 truncate">
                   {selectedAddress}
                 </div>
-                <div className="font-mono text-[11px] text-neutral-600">
+                <div className="font-mono text-[10px] text-neutral-400">
                   {coords.lat.toFixed(5)}°N, {coords.lng.toFixed(5)}°E
                 </div>
                 {pickedMapParcels.length > 0 && (
@@ -1030,7 +1073,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   </div>
                 )}
                 <div className="text-[10px] text-neutral-500">
-                  💡 지도를 클릭하면 실제 필지 경계가 잡히며, <b>Shift+클릭</b>으로 인접 필지를 합필할 수 있습니다.
+                  💡 필지를 클릭하면 경계가 빨갛게 잡혀요. 여러 필지를 묶으려면 <b>Shift+클릭</b>.
                 </div>
 
                 {/* Direct Custom Polygon Site Drawing Controls */}
@@ -1042,10 +1085,10 @@ export const MapModal: React.FC<MapModalProps> = ({
                         setDraftPolyPts([]);
                         setIsDrawingCustomPoly(true);
                       }}
-                      className="w-full py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-black transition-colors"
+                      className="w-full py-1.5 bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-700 text-[11px] font-bold transition-colors"
                       title="지적도 필지와 무관한 마스터플랜·블록·캠퍼스 대지 경계를 지도 위에 직접 꼭짓점을 찍어 그립니다"
                     >
-                      ✏ 자유 다각형 대지 직접 작도 (마스터플랜·블록)
+                      ✏ 필지와 상관없이 경계 직접 그리기 (블록·마스터플랜)
                     </button>
                   ) : (
                     <div className="p-2 bg-neutral-950 text-white space-y-1.5">
@@ -1090,8 +1133,8 @@ export const MapModal: React.FC<MapModalProps> = ({
 
               {/* Search Results / Representative Sites */}
               <div>
-                <div className="font-mono text-[10px] font-bold text-neutral-500 uppercase mb-2">
-                  02 // SEARCH RESULTS & PRESET SITES ({searchResults.length})
+                <div className="text-[11px] font-bold text-neutral-500 mb-2">
+                  검색 결과 · 예시 대지 ({searchResults.length})
                 </div>
                 <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
                   {searchResults.map((item) => {
@@ -1138,7 +1181,7 @@ export const MapModal: React.FC<MapModalProps> = ({
             </div>
 
             <div className="pt-3 border-t border-neutral-200 mt-3">
-              <label className="flex items-center gap-2.5 p-2.5 bg-neutral-100 border border-neutral-950 cursor-pointer">
+              <label className="flex items-center gap-2.5 p-2.5 bg-neutral-50 border border-neutral-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autoGenerateDiagram}
@@ -1146,7 +1189,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   className="accent-neutral-950"
                 />
                 <span className="text-xs font-bold text-neutral-950">
-                  대지 분석 리포트와 벡터 도판 자동 생성
+                  분석이 끝나면 도판도 바로 그리기
                 </span>
               </label>
             </div>
@@ -1161,15 +1204,15 @@ export const MapModal: React.FC<MapModalProps> = ({
                   [
                     {
                       id: 'Base_Satellite',
-                      label: '항공사진 (SATELLITE)',
+                      label: '항공사진',
                     },
                     {
                       id: 'Base',
-                      label: '일반지도 (BASE)',
+                      label: '일반지도',
                     },
                     {
                       id: 'Base_white',
-                      label: '건축 백지도 (WHITE)',
+                      label: '백지도',
                     },
                   ] as Array<{ id: VWorldBaseLayerType; label: string }>
                 ).map((mode, idx) => (
@@ -1200,7 +1243,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                       : 'bg-white text-neutral-950'
                   }`}
                 >
-                  CADASTRAL {showCadastralOverlay ? 'ON' : 'OFF'}
+                  지적선 {showCadastralOverlay ? '켬' : '끔'}
                 </button>
                 <button
                   type="button"
@@ -1214,6 +1257,8 @@ export const MapModal: React.FC<MapModalProps> = ({
                     }
                   }}
                   className="p-2 hover:bg-neutral-100 text-neutral-950"
+                  aria-label="확대"
+                  title="확대"
                 >
                   <ZoomIn className="w-4 h-4" />
                 </button>
@@ -1232,6 +1277,8 @@ export const MapModal: React.FC<MapModalProps> = ({
                     }
                   }}
                   className="p-2 hover:bg-neutral-100 text-neutral-950 border-l border-neutral-200"
+                  aria-label="축소"
+                  title="축소"
                 >
                   <ZoomOut className="w-4 h-4" />
                 </button>
@@ -1246,8 +1293,8 @@ export const MapModal: React.FC<MapModalProps> = ({
               {pickedMapParcels.length === 0 && (
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-10">
                   <div className="w-56 h-40 border-2 border-dashed border-red-600 bg-red-600/10 flex flex-col items-center justify-center">
-                    <div className="px-3 py-1 bg-neutral-950 text-white font-mono text-[10px] font-bold uppercase tracking-wider">
-                      TARGET SITE BOUNDARY
+                    <div className="px-3 py-1.5 bg-neutral-950 text-white text-[11px] font-bold">
+                      분석할 필지를 클릭하세요
                     </div>
                   </div>
                 </div>
@@ -1256,26 +1303,37 @@ export const MapModal: React.FC<MapModalProps> = ({
 
             {/* Modal Footer */}
             <div className="px-6 py-4 bg-white border-t border-neutral-950 flex items-center justify-between">
-              <div className="font-mono text-xs text-neutral-600">
-                지정된 대지의 도시·환경·건물 데이터를 분석하여 도판과 개별 선택형 벡터를 생성합니다.
+              <div className="min-w-0 text-xs">
+                {pickedMapParcels.length > 0 ? (
+                  <>
+                    <div className="font-black text-neutral-950 truncate">{selectedAddress}</div>
+                    <div className="text-neutral-500">
+                      {pickedMapParcels.length}필지 · 약 {pickedMapParcels.reduce((s, p) => s + p.areaSqm, 0).toLocaleString()}㎡ — 정확한 면적은 분석 때 토지대장으로 다시 확인해요
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-neutral-500">
+                    필지를 고르지 않으면 검색한 위치에서 가장 가까운 필지로 분석합니다.
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-950 text-neutral-950 text-xs font-bold uppercase"
+                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-700 text-xs font-bold"
                 >
-                  CANCEL
+                  닫기
                 </button>
                 <button
                   type="button"
                   disabled={isCapturing}
                   onClick={handleCaptureOpenLayersMap}
-                  className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-black uppercase tracking-wider flex items-center gap-2"
+                  className="px-6 py-3 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-black flex items-center gap-2 shadow-lg shrink-0"
                 >
                   {isCapturing && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>RUN SITE ANALYSIS & GENERATE DIAGRAMS →</span>
+                  <span>{isCapturing ? '지도 캡처 중…' : '이 대지로 분석 시작 →'}</span>
                 </button>
               </div>
             </div>

@@ -1237,21 +1237,35 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     getParcelColor,
   ]);
 
+  // 카메라는 캔버스 중심이 아니라 '대지 중심'을 바라본다 — 처음 열었을 때 대지가 앞 건물에 가리지 않도록 약간 높은 각도
+  const siteCenterM = {
+    x: (activeSiteOffset?.x || 0) / Math.max(0.8, gis.pxPerMeter || 1.8),
+    z: (activeSiteOffset?.y || 0) / Math.max(0.8, gis.pxPerMeter || 1.8),
+  };
   const setCameraPreset = (preset: 'se' | 'sw' | 'north' | 'bird' | 'street') => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
-    ctrl.target.set(0, 8, 0);
-    if (preset === 'se') cam.position.set(210, 195, 235);
-    else if (preset === 'sw') cam.position.set(-210, 195, 235);
-    else if (preset === 'north') cam.position.set(0, 175, -260);
-    else if (preset === 'bird') cam.position.set(90, 380, 160);
+    const { x: cx, z: cz } = siteCenterM;
+    ctrl.target.set(cx, 8, cz);
+    if (preset === 'se') cam.position.set(cx + 115, 155, cz + 135);
+    else if (preset === 'sw') cam.position.set(cx - 115, 155, cz + 135);
+    else if (preset === 'north') cam.position.set(cx, 175, cz - 240);
+    else if (preset === 'bird') cam.position.set(cx + 40, 380, cz + 80);
     else if (preset === 'street') {
-      ctrl.target.set(0, 14, 0);
-      cam.position.set(68, 9, 82);
+      ctrl.target.set(cx, 14, cz);
+      cam.position.set(cx + 68, 9, cz + 82);
     }
     ctrl.update();
   };
+  const framedSiteKeyRef = useRef<string>('');
+  useEffect(() => {
+    const key = `${lat.toFixed(5)}|${Math.round(siteCenterM.x)}|${Math.round(siteCenterM.z)}`;
+    if (framedSiteKeyRef.current === key) return;
+    framedSiteKeyRef.current = key;
+    setCameraPreset('se');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lat, siteCenterM.x, siteCenterM.z]);
 
   const handleExportGlb = () => {
     const group = modelGroupRef.current;
@@ -1351,12 +1365,12 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
   };
 
   return (
-    <div className="relative w-[760px] h-[720px] max-h-[calc(100vh-7.5rem)] bg-neutral-900 border border-neutral-800 shadow-2xl overflow-hidden">
+    <div className="relative w-[760px] max-w-full h-[720px] max-h-[calc(100vh-7.5rem)] bg-neutral-900 border border-neutral-800 shadow-2xl overflow-hidden">
       {/* Top Floating WebGL Controls Bar */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
+      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="flex items-center gap-1 bg-neutral-950/90 border border-neutral-700 p-1 pointer-events-auto text-[11px]">
           <span className="px-2 py-0.5 bg-emerald-600 text-white font-black text-[10px]">
-            WebGL 실시간 그림자
+            실시간 그림자
           </span>
           <button
             onClick={() => setClayMode((v) => !v)}
@@ -1377,7 +1391,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
             }`}
             title="WebGL 상태에서 모든 건물을 층별 슬래브로 수직 분리합니다"
           >
-            층분해 {effectiveExplode ? 'ON' : 'OFF'}
+            층분해 {effectiveExplode ? '켬' : '끔'}
           </button>
           <button
             onClick={() => setShowEdges((v) => !v)}
@@ -1387,7 +1401,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
                 : 'bg-neutral-900 text-neutral-400'
             }`}
           >
-            윤곽선 {showEdges ? 'ON' : 'OFF'}
+            윤곽선 {showEdges ? '켬' : '끔'}
           </button>
         </div>
 
@@ -1415,7 +1429,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
             className="ml-1 px-2 py-0.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black"
             title="트윈모션·엔스케이프·루미온·블렌더 직결 바이너리 3D .GLB 파일 저장"
           >
-            {isExportingGlb ? '추출중...' : '.GLB 추출'}
+            {isExportingGlb ? '저장 중…' : 'GLB 저장'}
           </button>
         </div>
       </div>

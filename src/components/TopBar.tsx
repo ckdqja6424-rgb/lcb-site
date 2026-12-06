@@ -98,7 +98,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="h-7 px-1.5 bg-neutral-950 text-white flex items-center justify-center font-mono font-black text-xs tracking-tighter">
             LCB
           </div>
-          <div className="hidden md:block">
+          <div className={workspaceView === 'editor' ? 'hidden 2xl:block' : 'hidden md:block'}>
             <div className="font-black text-xs tracking-[0.14em] uppercase text-neutral-950 leading-none">
               LCB SITE
             </div>
@@ -113,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* STEP 01: DESIGNATE SITE */}
           <button
             onClick={onOpenMapModal}
-            className="h-full px-4 flex items-center gap-2.5 border-r border-neutral-200 hover:bg-neutral-950 hover:text-white text-neutral-950 transition-colors group"
+            className="h-full px-3 xl:px-4 flex items-center gap-2.5 border-r border-neutral-200 hover:bg-neutral-950 hover:text-white text-neutral-950 transition-colors group"
             title="브이월드 지도에서 대지를 지정하고 분석을 실행합니다"
           >
             <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 border border-neutral-950 group-hover:border-white">
@@ -123,7 +123,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
                 대지 지정
               </div>
-              <div className="text-[10px] text-neutral-500 group-hover:text-neutral-300 truncate max-w-[160px] mt-0.5 leading-none">
+              <div className={`${workspaceView === 'editor' ? 'hidden' : 'hidden xl:block'} text-[10px] text-neutral-500 group-hover:text-neutral-300 truncate max-w-[160px] mt-0.5 leading-none`}>
                 {currentAddress || '주소 검색 및 구도 지정'}
               </div>
             </div>
@@ -132,7 +132,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* STEP 02: SITE ANALYSIS & GENERATED PLATES */}
           <button
             onClick={() => onChangeWorkspaceView('plate-deck')}
-            className={`h-full px-4 flex items-center gap-2.5 border-r border-neutral-200 transition-colors ${
+            className={`h-full px-3 xl:px-4 flex items-center gap-2.5 border-r border-neutral-200 transition-colors ${
               workspaceView === 'plate-deck'
                 ? 'bg-neutral-950 text-white'
                 : 'bg-white text-neutral-950 hover:bg-neutral-100'
@@ -152,7 +152,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 분석 · 도판 받기
               </div>
               <div
-                className={`text-[10px] mt-0.5 leading-none ${
+                className={`${workspaceView === 'editor' ? 'hidden' : 'hidden xl:block'} text-[10px] mt-0.5 leading-none ${
                   workspaceView === 'plate-deck'
                     ? 'text-neutral-300'
                     : 'text-neutral-500'
@@ -166,7 +166,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* STEP 03: PURE VECTOR STUDIO */}
           <button
             onClick={() => onChangeWorkspaceView('editor')}
-            className={`h-full px-4 flex items-center gap-2.5 border-r border-neutral-200 transition-colors ${
+            className={`h-full px-3 xl:px-4 flex items-center gap-2.5 border-r border-neutral-200 transition-colors ${
               workspaceView === 'editor'
                 ? 'bg-neutral-950 text-white'
                 : 'bg-white text-neutral-950 hover:bg-neutral-100'
@@ -186,7 +186,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 벡터 편집
               </div>
               <div
-                className={`text-[10px] mt-0.5 leading-none ${
+                className={`${workspaceView === 'editor' ? 'hidden' : 'hidden xl:block'} text-[10px] mt-0.5 leading-none ${
                   workspaceView === 'editor'
                     ? 'text-neutral-300'
                     : 'text-neutral-500'
@@ -200,7 +200,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* STEP 04: ARCHIMAP + MASSLABS KOREA 2D/3D STUDIO */}
           <button
             onClick={() => onChangeWorkspaceView('archimap')}
-            className={`h-full px-4 flex items-center gap-2.5 transition-colors ${
+            className={`h-full px-3 xl:px-4 flex items-center gap-2.5 transition-colors ${
               workspaceView === 'archimap'
                 ? 'bg-red-600 text-white'
                 : 'bg-white text-neutral-950 hover:bg-red-50'
@@ -220,7 +220,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 3D · 일조 · 법규 · 사업성
               </div>
               <div
-                className={`text-[10px] mt-0.5 leading-none ${
+                className={`${workspaceView === 'editor' ? 'hidden' : 'hidden xl:block'} text-[10px] mt-0.5 leading-none ${
                   workspaceView === 'archimap'
                     ? 'text-red-100'
                     : 'text-neutral-500'
@@ -233,7 +233,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </nav>
 
         {/* Editable Project Title */}
-        <div className="hidden 2xl:flex items-center px-4">
+        <div className={`${workspaceView === 'editor' ? 'hidden' : 'hidden 2xl:flex'} items-center px-4 min-w-0`}>
           {isEditingName ? (
             <input
               type="text"
@@ -249,7 +249,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ) : (
             <button
               onClick={() => setIsEditingName(true)}
-              className="text-xs font-bold text-neutral-800 hover:text-black border-b border-dashed border-neutral-400 pb-0.5"
+              className="text-xs font-bold text-neutral-800 hover:text-black border-b border-dashed border-neutral-400 pb-0.5 truncate max-w-[220px]"
               title="클릭하여 프로젝트명 편집"
             >
               {projectName}
@@ -274,9 +274,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => setShowThemeMenu((v) => !v)}
             className="flex items-center gap-2 px-3 py-1.5 bg-white hover:bg-neutral-100 border border-neutral-950 text-xs font-bold text-neutral-950 transition-colors"
           >
-            <span className="font-mono text-[10px] uppercase">
-              PALETTE: {currentThemeObj.name}
+            <span className="hidden 2xl:inline font-mono text-[10px] uppercase">
+              팔레트: {currentThemeObj.name}
             </span>
+            <span className="2xl:hidden text-[10px]">팔레트</span>
             <div className="flex items-center">
               {currentThemeObj.swatches.slice(0, 4).map((hex, i) => (
                 <span
@@ -297,7 +298,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               />
               <div className="absolute left-0 mt-1 w-72 bg-white border border-neutral-950 shadow-xl p-1.5 z-50 space-y-1">
                 <div className="px-2 py-1 font-mono text-[10px] font-bold uppercase text-neutral-500 border-b border-neutral-200">
-                  SELECT ARCHITECTURAL PALETTE
+                  도판 색 팔레트 고르기
                 </div>
                 {(Object.keys(DIAGRAM_THEMES) as DiagramThemeId[]).map(
                   (tKey) => {
@@ -421,7 +422,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="현재 대지 좌표·주소·반경·작업 탭 상태를 그대로 복원하는 공유 링크를 클립보드에 복사합니다"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">분석 링크 복사</span>
+            <span className={workspaceView === 'editor' ? 'hidden 2xl:inline' : 'hidden sm:inline'}>분석 링크 복사</span>
           </button>
         )}
 
@@ -432,7 +433,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="px-3.5 py-1.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider border border-neutral-950 transition-colors"
           title="건물·도로·화살표·궤적이 레이어별로 개별 선택되는 순수 SVG 벡터 다운로드"
         >
-          SVG 받기 (레이어별)
+          SVG 받기<span className="hidden 2xl:inline"> (레이어별)</span>
         </button>
 
         <div className="flex items-center">

@@ -490,7 +490,7 @@ export const App: React.FC = () => {
       true
     );
     showToast(
-      `PLATE RESET // [${currentId.toUpperCase()}] 도판 레이어가 초기 상태로 리셋되었습니다.`
+      '도판을 처음 상태로 되돌렸어요'
     );
   }, [
     bgSettings.addressLabel,
@@ -602,7 +602,7 @@ export const App: React.FC = () => {
       setSelectedObject(null);
       canvas.requestRenderAll();
       saveHistorySnapshot();
-      showToast(`PALETTE UPDATED // ${DIAGRAM_THEMES[themeId].name}`);
+      showToast(`색 팔레트를 '${DIAGRAM_THEMES[themeId].name}'(으)로 바꿨어요`);
     },
     [saveHistorySnapshot, showToast]
   );
@@ -652,7 +652,7 @@ export const App: React.FC = () => {
     activeToolRef.current = 'select';
     canvas.requestRenderAll();
     saveHistorySnapshot();
-    showToast('POLYGON VECTOR CREATED');
+    showToast('다각형을 그렸어요');
   }, [clearTempPolygonMarkers, saveHistorySnapshot, showToast]);
 
   const finishInteractivePolygonRef = useRef(finishInteractivePolygon);
@@ -968,9 +968,7 @@ export const App: React.FC = () => {
       // Switch to Step 02 (Analysis Report & 12 Generated Diagrams)
       setWorkspaceView('plate-deck');
       showToast(
-        `SITE SYNCED // [${payload.address}] (${payload.lat.toFixed(
-          4
-        )}°N, ${payload.lng.toFixed(4)}°E) 실제 위치 기반 분석 도판 생성 완료`
+        `✓ ${payload.address} — 대지를 지정했어요. 주변 자료를 불러오면 도판이 실제 자료로 다시 그려집니다`
       );
     },
     [loadUnderlayImageFromUrl, saveHistorySnapshot, showToast]
@@ -1345,7 +1343,7 @@ export const App: React.FC = () => {
     }
     saveHistorySnapshot();
     showToast(
-      `UNGROUPED // ${parts.length}개의 세부 벡터 도형으로 분리되었습니다.`
+      `그룹을 풀어 도형 ${parts.length}개로 나눴어요`
     );
   }, [selectedObject, saveHistorySnapshot, showToast]);
 
@@ -1497,7 +1495,7 @@ export const App: React.FC = () => {
             `UPLOADED: ${file.name}`,
             true
           );
-          showToast(`UNDERLAY LOADED // ${file.name}`);
+          showToast(`밑그림을 불러왔어요 — ${file.name}`);
         }
       };
       reader.readAsDataURL(file);
@@ -1685,7 +1683,7 @@ export const App: React.FC = () => {
     document.body.removeChild(link);
 
     showToast(
-      `PNG EXPORTED // ${exportSettings.scale}X 고해상도 도판이 다운로드되었습니다.`
+      `✓ PNG(${exportSettings.scale}배 해상도)를 내려받았어요`
     );
   }, [activePlateId, exportSettings, showToast]);
 
@@ -1714,7 +1712,7 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(url);
 
     showToast(
-      `LAYERED SVG EXPORTED // [${activePlateId.toUpperCase()}] 도판 레이어별 개별 벡터가 추출되었습니다.`
+      '✓ SVG를 내려받았어요 — 일러스트레이터에서 레이어별로 열립니다'
     );
   }, [
     activePlateId,
@@ -1740,7 +1738,7 @@ export const App: React.FC = () => {
     URL.revokeObjectURL(url);
 
     showToast(
-      'CAD .DXF EXPORTED // AutoCAD 및 Rhino 호환 실제 위치 벡터 도면 다운로드 완료'
+      '✓ DXF를 내려받았어요 — 오토캐드·라이노에서 실제 좌표로 열립니다'
     );
   }, [globalRadiusMeters, siteCoords.lat, siteCoords.lng, showToast]);
 
@@ -1874,7 +1872,7 @@ export const App: React.FC = () => {
           setSelectedObject(null);
           canvas.requestRenderAll();
           saveHistorySnapshot();
-          showToast('ACTIVE PLATE VECTORS CLEARED');
+          showToast('이 도판의 도형을 모두 지웠어요');
         }}
         exportSettings={exportSettings}
         onChangeExportSettings={(s) =>
@@ -1896,7 +1894,7 @@ export const App: React.FC = () => {
           const shareUrl = `${window.location.origin}${window.location.pathname}?${sp.toString()}`;
           window.history.replaceState(null, '', `?${sp.toString()}`);
           navigator.clipboard?.writeText(shareUrl).catch(() => {});
-          showToast('공유 링크 복사 완료 // 팀원·건축주에게 URL을 붙여넣어 현재 분석 상태를 공유하세요');
+          showToast('✓ 링크를 복사했어요 — 붙여 넣으면 지금 화면 그대로 열립니다');
         }}
       />
 
@@ -1917,7 +1915,7 @@ export const App: React.FC = () => {
             setWorkspaceView('editor');
             handleLoadPureVectorPlate(plateMeta.id);
             showToast(
-              `PLATE ${plateMeta.code} LAYER // [${plateMeta.titleKo}] 전용 레이어 워크스페이스가 열렸습니다.`
+              `도판 ${plateMeta.code} '${plateMeta.titleKo}'를 열었어요`
             );
           }}
         />
@@ -2133,7 +2131,7 @@ export const App: React.FC = () => {
 
       {/* Stark Monochrome Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 bg-neutral-950 text-white border border-white font-mono text-xs font-bold tracking-wide shadow-2xl">
+        <div role="status" aria-live="polite" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-5 py-2.5 bg-neutral-950 text-white border border-white text-xs font-bold shadow-2xl rounded-sm">
           {toastMessage}
         </div>
       )}

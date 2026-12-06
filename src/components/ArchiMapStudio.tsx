@@ -3022,7 +3022,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             }`}
             title="2D 도면 및 3D WebGL 지형 표면에 실제 위성 항공영상을 매핑합니다"
           >
-            항공사진 {showUnderlay ? 'ON' : 'OFF'}
+            항공사진 {showUnderlay ? '켬' : '끔'}
           </button>
 
           <button
@@ -3075,9 +3075,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   ? 'bg-white text-neutral-950'
                   : 'text-neutral-300 hover:text-white'
               }`}
-              title="Three.js GPU 실시간 건물·지형 그림자 및 백색 클레이 모형 뷰포트"
+              title="마우스로 돌려 보는 실시간 3D — 그림자·지형까지 표시 (드래그 회전 · 휠 확대)"
             >
-              3D WebGL
+              3D 실시간
             </button>
             <button
               onClick={() => {
@@ -3101,7 +3101,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             className="px-3 py-1 bg-red-600 hover:bg-red-500 text-white text-[11px] font-black disabled:opacity-60"
             title="표지·지적·도로·건물·단면·일조·대안비교·사업수지 8페이지 A3 종합 PDF 보고서 자동 조판"
           >
-            {isGeneratingPdf ? 'PDF 조판중...' : '8p PDF 보고서'}
+            {isGeneratingPdf ? 'PDF 만드는 중…' : 'PDF 보고서 (8쪽)'}
           </button>
 
           {/* 통합 3D · CAD · 대장 내보내기 드롭다운 (상단 원색 버튼 난립 해소) */}
@@ -3202,7 +3202,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       {/* MAIN 3-COLUMN WORKSPACE */}
       <div className="flex-1 flex overflow-hidden">
         {/* LEFT SIDEBAR: AREA + DATE·TIME + LAYER TREE */}
-        <aside className={`${collapseLeft ? 'hidden' : 'w-72 flex'} bg-neutral-900 border-r border-neutral-800 flex-col overflow-y-auto p-3 space-y-4 text-xs shrink-0`}>
+        <aside className={`${collapseLeft ? 'hidden' : 'w-64 2xl:w-72 flex'} bg-neutral-900 border-r border-neutral-800 flex-col overflow-y-auto p-3 space-y-4 text-xs shrink-0`}>
           {/* Site Location & Reload GIS */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="flex items-center justify-between">
@@ -3238,13 +3238,17 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           )}
           {/* 처음 쓰는 사람을 위한 안내 */}
-          <div className="p-2.5 border border-neutral-700 text-[11px] leading-relaxed text-neutral-300 space-y-0.5">
-            <div className="font-black text-white mb-1">이 화면에서 할 수 있는 것</div>
+          <details
+            open={(() => { try { return localStorage.getItem('lcb_studio_guide') !== 'closed'; } catch { return true; } })()}
+            onToggle={(e) => { try { localStorage.setItem('lcb_studio_guide', (e.currentTarget as HTMLDetailsElement).open ? 'open' : 'closed'); } catch { /* ignore */ } }}
+            className="p-2.5 border border-neutral-700 text-[11px] leading-relaxed text-neutral-300 space-y-0.5"
+          >
+            <summary className="font-black text-white mb-1 cursor-pointer select-none">이 화면에서 할 수 있는 것</summary>
             <div>① <b className="text-white">2D·3D 모두</b> 건물·필지를 클릭해 대장 확인 (<b className="text-amber-300">Shift+클릭</b> 다중필지 합필)</div>
             <div>② 아래 <b className="text-white">계획 매스</b>로 법규 볼륨 및 <b className="text-orange-300">동지 일조침해 전·후</b> 실시간 검토</div>
             <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 일조·그림자·일조시간·경사·도보 분석</div>
-            <div>④ 상단 <b className="text-sky-300">스케치업 DAE</b> · <b className="text-amber-300">라이노 DXF</b> · <b className="text-white">통합 ZIP</b> 저장</div>
-          </div>
+            <div>④ 위쪽 <b className="text-white">3D · 도면 받기 ▾</b>에서 스케치업·라이노·CAD 파일, <b className="text-white">PDF 보고서</b>로 8쪽 보고서 저장</div>
+          </details>
           {/* 01. AREA */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
@@ -4046,12 +4050,12 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           )}
 
           {/* Main Interactive Viewport: Three.js Real-Time Shadow WebGL OR 2D/3D Architectural Canvas */}
-          <div className="relative shadow-2xl border border-neutral-800 bg-white">
+          <div className="relative max-w-full shadow-2xl border border-neutral-800 bg-white">
             {viewMode === '3d-webgl' && (
               <Suspense
                 fallback={
-                  <div className="w-[760px] h-[720px] bg-neutral-900 text-neutral-200 flex items-center justify-center font-mono text-xs">
-                    Three.js 실시간 그림자 3D 엔진 초기화 중...
+                  <div className="w-[760px] max-w-full h-[720px] max-h-[calc(100vh-7.5rem)] bg-neutral-900 text-neutral-200 flex items-center justify-center text-xs">
+                    3D 화면 준비 중…
                   </div>
                 }
               >
@@ -4123,7 +4127,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               onWheel={handleWheel}
               className={`${
                 viewMode === '3d-webgl' ? 'hidden' : 'block'
-              } max-h-[calc(100vh-7.5rem)] w-auto object-contain ${
+              } max-h-[calc(100vh-7.5rem)] max-w-full w-auto object-contain ${
                 viewMode === '2d' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
               }`}
             />
@@ -4185,7 +4189,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         </main>
 
         {/* RIGHT 5-TAB CONSOLIDATED DOCK (대장·API | 법규·수지 | 환경·기후 | 단면·통계 | 출력·모형) */}
-        <aside className={`${collapseRight ? 'hidden' : 'w-96 flex'} bg-neutral-900 border-l border-neutral-800 flex-col overflow-hidden shrink-0`}>
+        <aside className={`${collapseRight ? 'hidden' : 'w-80 2xl:w-96 flex'} bg-neutral-900 border-l border-neutral-800 flex-col overflow-hidden shrink-0`}>
           {/* 5-Tab Single-Row Header Strip */}
           <div className="grid grid-cols-5 border-b border-neutral-800 bg-neutral-950 text-[11px] font-bold">
             {(
