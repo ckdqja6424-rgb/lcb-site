@@ -334,7 +334,8 @@ export const MapModal: React.FC<MapModalProps> = ({
     });
 
     const cadastralSource = new TileWMS({
-      url: 'https://api.vworld.kr/req/wms',
+      // 브이월드 WMS는 CORS 헤더가 없어 같은 도메인 프록시(/vworld-api)로 받는다
+      url: '/vworld-api/req/wms',
       params: {
         SERVICE: 'WMS',
         REQUEST: 'GetMap',
@@ -345,6 +346,7 @@ export const MapModal: React.FC<MapModalProps> = ({
         FORMAT: 'image/png',
         TRANSPARENT: 'TRUE',
         KEY: vworldApiKey,
+        DOMAIN: typeof window !== 'undefined' ? window.location.origin : '',
       },
       crossOrigin: 'anonymous',
     });
