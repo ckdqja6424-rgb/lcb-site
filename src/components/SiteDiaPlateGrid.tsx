@@ -34,6 +34,7 @@ const RECOMMENDED_IDS = [
   'building-height',
   'land-zoning',
   'road-hierarchy',
+  'transit-walk',
   'green-network',
   'topography-slope',
   'sun-shadow',
@@ -587,7 +588,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const headH = 230;
     const footH = 110;
     const n = list.length;
-    const cols = n <= 3 ? n : n <= 4 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : 5;
+    const cols = n <= 3 ? n : n <= 4 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : n === 9 ? 3 : 5;
     const rows = Math.ceil(n / cols);
     const gap = 60;
     const capH = 90;
@@ -866,7 +867,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             <div className="text-sm font-black whitespace-nowrap">
               패널에 담은 도판 <span className="text-red-600">{selectedPlates.length}장</span>
             </div>
-            <button onClick={() => setSelectedIds(RECOMMENDED_IDS)} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">추천 8장으로</button>
+            <button onClick={() => setSelectedIds(RECOMMENDED_IDS)} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">추천 {RECOMMENDED_IDS.length}장으로</button>
             <button onClick={() => setSelectedIds([])} className="text-xs text-neutral-600 hover:text-neutral-950 underline whitespace-nowrap">모두 빼기</button>
             <div className="flex-1" />
             <button
