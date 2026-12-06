@@ -131,16 +131,16 @@ const ARCHIMAP_STYLE_PRESETS: StylePreset[] = [
   {
     id: 'arch-paper',
     name: '01 흰도면 (화이트 도면)',
-    bg: '#f4f4f1',
-    areaBg: '#ffffff',
-    roadFill: '#e5e7eb',
-    roadStroke: '#9ca3af',
+    bg: '#eef1f4',
+    areaBg: '#f7f7f4',
+    roadFill: '#dde4ec',
+    roadStroke: '#b8c3d0',
     bldgFill: '#d1d5db',
-    bldgStroke: '#111827',
+    bldgStroke: '#475569',
     bldgRoof: '#e5e7eb',
-    siteFill: 'rgba(239, 68, 68, 0.22)',
-    siteStroke: '#dc2626',
-    greenFill: '#dcfce7',
+    siteFill: 'rgba(225, 29, 72, 0.22)',
+    siteStroke: '#e11d48',
+    greenFill: '#d4edd9',
     waterFill: '#bae6fd',
     contourColor: '#9ca3af',
   },
@@ -983,30 +983,34 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       case 'style':
         return stylePreset.bldgFill;
       case 'b_use':
-        if (b.useIdx === 0) return '#fde047';
-        if (b.useIdx === 1) return '#f87171';
-        if (b.useIdx === 2) return '#a855f7';
-        if (b.useIdx === 3) return '#38bdf8';
-        return '#d4d4d4';
+        // 도판(02)과 같은 차분한 용도 팔레트 — 계획 매스(빨강)가 먼저 읽히도록
+        if (b.useIdx === 0) return '#f2c27b';
+        if (b.useIdx === 1) return '#ee8274';
+        if (b.useIdx === 2) return '#86a9d6';
+        if (b.useIdx === 3) return '#6fc0a3';
+        return '#d9d5ce';
       case 'b_levels':
-        if (b.floors <= 2) return '#bae6fd';
-        if (b.floors <= 5) return '#38bdf8';
-        if (b.floors <= 10) return '#6366f1';
-        return '#a855f7';
+        if (b.floors <= 2) return '#e6ebf2';
+        if (b.floors <= 5) return '#b3c3d8';
+        if (b.floors <= 10) return '#7591b8';
+        if (b.floors <= 20) return '#3f5f8d';
+        return '#1d2f50';
       case 'b_height': {
         const h = b.heightMeters || b.floors * 3.3;
-        if (h < 10) return '#d1fae5';
-        if (h < 20) return '#34d399';
-        if (h < 35) return '#059669';
-        return '#064e3b';
+        if (h < 10) return '#e6ebf2';
+        if (h < 20) return '#b3c3d8';
+        if (h < 35) return '#7591b8';
+        if (h < 60) return '#3f5f8d';
+        return '#1d2f50';
       }
       case 'b_year': {
         const y = b.year;
         if (!y) return '#d4d4d4';
-        if (y < 1990) return '#b91c1c';
-        if (y < 2005) return '#f97316';
-        if (y < 2015) return '#facc15';
-        return '#22c55e';
+        if (y < 1990) return '#d65f4c';
+        if (y < 2000) return '#f0a868';
+        if (y < 2010) return '#d8d2c4';
+        if (y < 2020) return '#8fa6c4';
+        return '#3f5f8d';
       }
       case 'b_far': {
         const far = b.farPercent;
@@ -4168,11 +4172,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-bold">
                   {(
                     [
-                      ['주거', '#fde047'],
-                      ['상업·근생', '#f87171'],
-                      ['업무·산업', '#a855f7'],
-                      ['공공·문화', '#38bdf8'],
-                      ['미상', '#d4d4d4'],
+                      ['주거', '#f2c27b'],
+                      ['상업·근생', '#ee8274'],
+                      ['업무·산업', '#86a9d6'],
+                      ['공공·문화', '#6fc0a3'],
+                      ['미상', '#d9d5ce'],
                     ] as const
                   ).map(([k, c]) => (
                     <span key={k} className="flex items-center gap-1.5">

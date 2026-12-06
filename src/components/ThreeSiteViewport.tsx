@@ -313,7 +313,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     const height = container.clientHeight || 720;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#ecebe6');
+    scene.background = new THREE.Color('#eef1f4');
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 1, 5000);
@@ -329,7 +329,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.22;
     rendererRef.current = renderer;
 
     container.innerHTML = '';
@@ -344,7 +344,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     controls.target.set(0, 8, 0);
     controlsRef.current = controls;
 
-    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xd6d3d1, 0.74);
+    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0xe2e8f0, 1.25);
     hemiLight.position.set(0, 320, 0);
     scene.add(hemiLight);
 
@@ -492,16 +492,17 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     const isDarkStyle =
       !clayMode &&
       (stylePreset.id === 'masslabs-dark' || stylePreset.id === 'blueprint-cad');
-    const plinthColor = isDarkStyle ? '#090d16' : '#27272a';
+    // 밝은 스타일은 모형 받침처럼 옅은 청회색 두툼한 원판 — 어두운 받침은 화면을 무겁게 만듦
+    const plinthColor = isDarkStyle ? '#090d16' : '#b8c0ca';
     let plinthGeom: THREE.BufferGeometry;
     if (areaShape === 'circle') {
       plinthGeom = new THREE.CylinderGeometry(
-        halfSpanM * 0.99,
-        halfSpanM * 1.0,
-        4.2,
-        64
+        halfSpanM * 0.995,
+        halfSpanM * 0.995,
+        isDarkStyle ? 4.2 : 10,
+        128
       );
-      plinthGeom.translate(0, -2.2, 0);
+      plinthGeom.translate(0, isDarkStyle ? -2.2 : -5.1, 0);
     } else if (areaShape === 'polygon') {
       plinthGeom = new THREE.CylinderGeometry(
         halfSpanM * 1.03,
@@ -517,11 +518,33 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     }
     const plinthMesh = new THREE.Mesh(
       plinthGeom,
-      new THREE.MeshStandardMaterial({ color: plinthColor, roughness: 0.88 })
+      new THREE.MeshStandardMaterial({ color: plinthColor, roughness: 0.92 })
     );
     plinthMesh.receiveShadow = true;
     plinthMesh.name = '00_Model_Base_Plinth';
     group.add(plinthMesh);
+    // 받침 아래 바닥 그림자(부드러운 원) — 원판이 떠 보이게
+    if (!isDarkStyle && areaShape === 'circle') {
+      const sc = document.createElement('canvas');
+      sc.width = sc.height = 256;
+      const sg = sc.getContext('2d');
+      if (sg) {
+        const grd = sg.createRadialGradient(128, 128, 70, 128, 128, 128);
+        grd.addColorStop(0, 'rgba(30,41,59,0.28)');
+        grd.addColorStop(1, 'rgba(30,41,59,0)');
+        sg.fillStyle = grd;
+        sg.fillRect(0, 0, 256, 256);
+      }
+      const shadowTex = new THREE.CanvasTexture(sc);
+      const shadowDisc = new THREE.Mesh(
+        new THREE.PlaneGeometry(halfSpanM * 2.5, halfSpanM * 2.5),
+        new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+      );
+      shadowDisc.rotateX(-Math.PI / 2);
+      shadowDisc.position.y = -10.4;
+      shadowDisc.name = '00_Model_Base_Shadow';
+      group.add(shadowDisc);
+    }
 
     // 3-B. Displaced NGII DEM Terrain Mesh (with Satellite Underlay Texture & Area Shape Mask!)
     const cols = Math.max(24, gis.elevation.cols || 28);
@@ -793,9 +816,9 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     // 3-H. Context Buildings (with Explode Floor Mode, Shadows, Edges & Roof Beacons)
     if (layerVis.buildings) {
       const edgeMatDefault = new THREE.LineBasicMaterial({
-        color: isDarkStyle ? '#cbd5e1' : '#27272a',
+        color: isDarkStyle ? '#cbd5e1' : '#334155',
         transparent: true,
-        opacity: 0.42,
+        opacity: isDarkStyle ? 0.42 : 0.16,
       });
       const edgeMatSelected = new THREE.LineBasicMaterial({ color: '#dc2626' });
       const edgeMatInfringed = new THREE.LineBasicMaterial({ color: '#ea580c' });
@@ -952,19 +975,19 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         const ring = part.points.map((pt) =>
           toXZ(activeSiteOffset.x + pt.x, activeSiteOffset.y + pt.y)
         );
+        // 계획 매스는 불투명한 진홍색 + 약한 자체발광 — 주변 용도색(산호색 상업 등)과 확실히 구분
         const roleColor =
           part.role === 'podium'
-            ? '#f97316'
+            ? '#f43f5e'
             : part.role === 'terrace'
-            ? '#ef4444'
-            : '#dc2626';
-        const pMat = new THREE.MeshPhysicalMaterial({
+            ? '#e11d48'
+            : '#d0103a';
+        const pMat = new THREE.MeshStandardMaterial({
           color: roleColor,
-          roughness: 0.35,
-          metalness: 0.08,
-          transmission: 0.12,
-          transparent: true,
-          opacity: 0.88,
+          roughness: 0.45,
+          metalness: 0.05,
+          emissive: new THREE.Color(roleColor),
+          emissiveIntensity: 0.22,
         });
 
         if (effectiveExplode && part.floorsCount > 1) {
@@ -991,7 +1014,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
           group.add(
             new THREE.LineSegments(
               pEdges,
-              new THREE.LineBasicMaterial({ color: '#7f1d1d' })
+              new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 })
             )
           );
         }
@@ -1242,14 +1265,26 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     x: (activeSiteOffset?.x || 0) / Math.max(0.8, gis.pxPerMeter || 1.8),
     z: (activeSiteOffset?.y || 0) / Math.max(0.8, gis.pxPerMeter || 1.8),
   };
-  const setCameraPreset = (preset: 'se' | 'sw' | 'north' | 'bird' | 'street') => {
+  const setCameraPreset = (preset: 'se' | 'sw' | 'north' | 'bird' | 'street' | 'overview') => {
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
     const { x: cx, z: cz } = siteCenterM;
     ctrl.target.set(cx, 8, cz);
-    if (preset === 'se') cam.position.set(cx + 115, 155, cz + 135);
-    else if (preset === 'sw') cam.position.set(cx - 115, 155, cz + 135);
+    if (preset === 'overview') {
+      // 분석 원판 전체를 비스듬히 — 모형 사진 같은 전경
+      const R = Math.max(150, radiusMeters * 1.05);
+      const vHalf = ((cam.fov / 2) * Math.PI) / 180;
+      const hHalf = Math.atan(Math.tan(vHalf) * cam.aspect);
+      const dist = (R * 1.12) / Math.tan(Math.min(vHalf, hHalf));
+      const dir = new THREE.Vector3(0.55, 0.62, 0.78).normalize();
+      ctrl.target.set(0, -10, 0);
+      cam.position.set(dir.x * dist, dir.y * dist, dir.z * dist);
+      ctrl.update();
+      return;
+    }
+    if (preset === 'se') cam.position.set(cx + 140, 185, cz + 165);
+    else if (preset === 'sw') cam.position.set(cx - 140, 185, cz + 165);
     else if (preset === 'north') cam.position.set(cx, 175, cz - 240);
     else if (preset === 'bird') cam.position.set(cx + 40, 380, cz + 80);
     else if (preset === 'street') {
@@ -1408,6 +1443,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         <div className="flex items-center gap-1 bg-neutral-950/90 border border-neutral-700 p-1 pointer-events-auto text-[10px]">
           {(
             [
+              ['overview', '전체'],
               ['se', '남동'],
               ['sw', '남서'],
               ['north', '북측일조'],

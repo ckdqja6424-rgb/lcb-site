@@ -312,11 +312,11 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       '지정 대지 주변 건축물의 지상 층수(1F~21F+) 분포 및 가로 스카이라인 위계 분석',
     sourceLabel: '국토교통부 건축물대장 · OSM Levels',
     legends: [
-      { label: '1~2F (Low)', color: '#e5e5e5', ratio: 'LOW' },
-      { label: '3~5F (Mid-Low)', color: '#a3a3a3', ratio: 'M-LOW' },
-      { label: '6~10F (Mid)', color: '#525252', ratio: 'MID' },
-      { label: '11~20F (High)', color: '#171717', ratio: 'HIGH' },
-      { label: '21F+ (Tower)', color: '#ef4444', ratio: 'TOWER' },
+      { label: '1~2F (Low)', color: '#e6ebf2', ratio: 'LOW' },
+      { label: '3~5F (Mid-Low)', color: '#b3c3d8', ratio: 'M-LOW' },
+      { label: '6~10F (Mid)', color: '#7591b8', ratio: 'MID' },
+      { label: '11~20F (High)', color: '#3f5f8d', ratio: 'HIGH' },
+      { label: '21F+ (Tower)', color: '#1d2f50', ratio: 'TOWER' },
       { label: '미상 (자료 없음)', color: '#ececec', ratio: 'N/A' },
     ],
   },
@@ -330,11 +330,11 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       '사용승인일 기준 건축 연대별 분포 및 신축·노후 건축물 군집도 분석',
     sourceLabel: '국토교통부 건축물대장 승인일',
     legends: [
-      { label: '2020+ (New)', color: '#0a0a0a', ratio: 'NEW' },
-      { label: '2010–2019', color: '#525252', ratio: '10s' },
-      { label: '2000–2009', color: '#a3a3a3', ratio: '00s' },
-      { label: '1990–1999', color: '#f59e0b', ratio: '90s' },
-      { label: '~1989 (Aged)', color: '#ef4444', ratio: 'AGED' },
+      { label: '2020+ (New)', color: '#3f5f8d', ratio: 'NEW' },
+      { label: '2010–2019', color: '#8fa6c4', ratio: '10s' },
+      { label: '2000–2009', color: '#d8d2c4', ratio: '00s' },
+      { label: '1990–1999', color: '#f0a868', ratio: '90s' },
+      { label: '~1989 (Aged)', color: '#d65f4c', ratio: 'AGED' },
       { label: '미상 (자료 없음)', color: '#ececec', ratio: 'N/A' },
     ],
   },
@@ -348,10 +348,10 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       '국토계획법상 상업·주거·준공업·녹지지역 경계 및 대지 법적 조건',
     sourceLabel: 'VWorld 용도지역지구 WFS',
     legends: [
-      { label: '일반상업지역', color: '#fda4af', ratio: 'COM' },
-      { label: '일반주거지역', color: '#fde047', ratio: 'RES' },
-      { label: '준공업지역', color: '#c4b5fd', ratio: 'IND' },
-      { label: '녹지/공원시설', color: '#86efac', ratio: 'GRN' },
+      { label: '일반상업지역', color: '#f7c3c9', ratio: 'COM' },
+      { label: '일반주거지역', color: '#f8e7a6', ratio: 'RES' },
+      { label: '준공업지역', color: '#d8d0f4', ratio: 'IND' },
+      { label: '녹지/공원시설', color: '#c9ebd3', ratio: 'GRN' },
     ],
   },
   {
@@ -380,10 +380,10 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       '지정 대지 주변 실제 주간선 대로(25m+)부터 집산 중로(15m), 국지 소로(8m)까지의 가로망 위계',
     sourceLabel: 'OpenStreetMap Highway · 국가교통DB',
     legends: [
-      { label: '25M 주간선 대로', color: '#ef4444', ratio: 'ARTERIAL' },
-      { label: '15M 집산 중로', color: '#0a0a0a', ratio: 'COLLECTOR' },
-      { label: '8M 이면 소로', color: '#737373', ratio: 'LOCAL' },
-      { label: '보행자 전용/세로', color: '#d4d4d4', ratio: 'ALLEY' },
+      { label: '25M 주간선 대로', color: '#e11d48', ratio: 'ARTERIAL' },
+      { label: '15M 집산 중로', color: '#f59e0b', ratio: 'COLLECTOR' },
+      { label: '8M 이면 소로', color: '#78716c', ratio: 'LOCAL' },
+      { label: '보행자 전용/세로', color: '#c8c3bc', ratio: 'ALLEY' },
     ],
   },
   {
@@ -436,7 +436,7 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
   {
     id: 'sun-shadow',
     code: '11',
-    titleKo: '일조 궤적 · 시간별 영영(그림자)',
+    titleKo: '일조 궤적 · 동지 그림자',
     titleEn: 'SOLAR PATH & SHADOW STUDY',
     category: 'CLIMATE & TOPO',
     description:
@@ -444,7 +444,7 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
     sourceLabel: 'KASI 태양고도 알고리즘',
     legends: [
       { label: '태양 궤적 (Solstice Arc)', color: '#f59e0b', ratio: 'SUN' },
-      { label: '시간별 영영 (Shadow Cast)', color: '#737373', ratio: '09-16H' },
+      { label: '동지 그림자 (Shadow Cast)', color: '#aab6c8', ratio: '09-16H' },
       { label: '계획 대지 (Target Site)', color: '#ef4444', ratio: 'SITE' },
     ],
   },
@@ -709,7 +709,8 @@ const FONT_FAMILY =
 
 /** 용도 도판 팔레트 (주거, 상업/근생, 업무/산업, 공공/문화, 기타) */
 export const USE_PALETTES: Record<string, { label: string; colors: string[] }> = {
-  default: { label: '기본', colors: ['#eab308', '#ef4444', '#2563eb', '#10b981', '#a8a29e'] },
+  default: { label: '기본', colors: ['#f2c27b', '#ee8274', '#86a9d6', '#6fc0a3', '#d9d5ce'] },
+  vivid: { label: '선명', colors: ['#eab308', '#ef4444', '#2563eb', '#10b981', '#a8a29e'] },
   colorblind: { label: '색약 친화', colors: ['#E69F00', '#D55E00', '#0072B2', '#009E73', '#BBBBBB'] },
   pastel: { label: '파스텔', colors: ['#fde68a', '#fca5a5', '#93c5fd', '#86efac', '#e7e5e4'] },
   mono: { label: '흑백', colors: ['#d4d4d4', '#525252', '#0a0a0a', '#a3a3a3', '#f0f0f0'] },
@@ -729,19 +730,19 @@ export function getBuildingColorForPlate(
     }
     case 'building-height': {
       if (b.floorsEstimated) return { fill: '#ececec', stroke: '#c4c4c4' };
-      if (b.floors <= 2) return { fill: '#e5e5e5', stroke: '#404040' };
-      if (b.floors <= 5) return { fill: '#a3a3a3', stroke: '#262626' };
-      if (b.floors <= 10) return { fill: '#525252', stroke: '#171717' };
-      if (b.floors <= 20) return { fill: '#171717', stroke: '#0a0a0a' };
-      return { fill: '#ef4444', stroke: '#0a0a0a' };
+      if (b.floors <= 2) return { fill: '#e6ebf2', stroke: '#404040' };
+      if (b.floors <= 5) return { fill: '#b3c3d8', stroke: '#262626' };
+      if (b.floors <= 10) return { fill: '#7591b8', stroke: '#171717' };
+      if (b.floors <= 20) return { fill: '#3f5f8d', stroke: '#0a0a0a' };
+      return { fill: '#1d2f50', stroke: '#0a0a0a' };
     }
     case 'building-age': {
       if (!b.year) return { fill: '#ececec', stroke: '#c4c4c4' };
-      if (b.year >= 2020) return { fill: '#0a0a0a', stroke: '#0a0a0a' };
-      if (b.year >= 2010) return { fill: '#525252', stroke: '#262626' };
-      if (b.year >= 2000) return { fill: '#a3a3a3', stroke: '#404040' };
-      if (b.year >= 1990) return { fill: '#f59e0b', stroke: '#78350f' };
-      return { fill: '#ef4444', stroke: '#7f1d1d' };
+      if (b.year >= 2020) return { fill: '#3f5f8d', stroke: '#0a0a0a' };
+      if (b.year >= 2010) return { fill: '#8fa6c4', stroke: '#262626' };
+      if (b.year >= 2000) return { fill: '#d8d2c4', stroke: '#404040' };
+      if (b.year >= 1990) return { fill: '#f0a868', stroke: '#78350f' };
+      return { fill: '#d65f4c', stroke: '#7f1d1d' };
     }
     case 'void-ground':
       return { fill: '#ffffff', stroke: '#ffffff' };
@@ -780,10 +781,10 @@ export function getRoadStyleForPlate(
   plateId: SiteDiaPlateId
 ): { stroke: string; opacity: number } {
   if (plateId === 'road-hierarchy') {
-    if (tier === 'arterial') return { stroke: '#dc2626', opacity: 0.95 };
-    if (tier === 'collector') return { stroke: '#ea580c', opacity: 0.92 };
-    if (tier === 'local') return { stroke: '#171717', opacity: 0.85 };
-    return { stroke: '#737373', opacity: 0.78 };
+    if (tier === 'arterial') return { stroke: '#e11d48', opacity: 0.9 };
+    if (tier === 'collector') return { stroke: '#f59e0b', opacity: 0.9 };
+    if (tier === 'local') return { stroke: '#78716c', opacity: 0.8 };
+    return { stroke: '#c8c3bc', opacity: 0.9 };
   }
   if (plateId === 'figure-ground') {
     return { stroke: '#e5e5e5', opacity: 0.75 };
@@ -795,9 +796,9 @@ export function getRoadStyleForPlate(
     return { stroke: '#ffffff', opacity: 1 };
   }
   if (tier === 'arterial' || tier === 'collector') {
-    return { stroke: '#d6d3d1', opacity: 0.88 };
+    return { stroke: '#d7dee7', opacity: 1 };
   }
-  return { stroke: '#e5e5e3', opacity: 0.82 };
+  return { stroke: '#e3e8ee', opacity: 1 };
 }
 
 /**
@@ -2057,7 +2058,7 @@ export function renderSiteDiaPlateToCanvas(
   }
   ctx.clip();
 
-  ctx.fillStyle = plateId === 'void-ground' ? '#0a0a0a' : '#f5f5f3';
+  ctx.fillStyle = plateId === 'void-ground' ? '#0a0a0a' : '#f7f7f4';
   ctx.fillRect(
     centerX - frameRadius,
     centerY - frameRadius,
@@ -2081,14 +2082,17 @@ export function renderSiteDiaPlateToCanvas(
   if (plateId === 'land-zoning') {
     if (gis.zoningPolygons && gis.zoningPolygons.length > 0) {
       const getZoneColor = (uname: string) => {
-        if (uname.includes('상업')) return { fill: 'rgba(251, 113, 133, 0.36)', stroke: '#e11d48' };
-        if (uname.includes('준주거')) return { fill: 'rgba(251, 146, 60, 0.34)', stroke: '#ea580c' };
-        if (uname.includes('주거')) return { fill: 'rgba(250, 204, 21, 0.34)', stroke: '#ca8a04' };
-        if (uname.includes('공업')) return { fill: 'rgba(167, 139, 250, 0.34)', stroke: '#7c3aed' };
-        if (uname.includes('녹지') || uname.includes('관리')) return { fill: 'rgba(74, 222, 128, 0.32)', stroke: '#16a34a' };
-        return { fill: 'rgba(148, 163, 184, 0.28)', stroke: '#475569' };
+        if (uname.includes('상업')) return { fill: '#f7c3c9', stroke: '#e11d48' };
+        if (uname.includes('준주거')) return { fill: '#f9d3ad', stroke: '#ea580c' };
+        if (uname.includes('주거')) return { fill: '#f8e7a6', stroke: '#ca8a04' };
+        if (uname.includes('공업')) return { fill: '#d8d0f4', stroke: '#7c3aed' };
+        if (uname.includes('녹지') || uname.includes('관리')) return { fill: '#c9ebd3', stroke: '#16a34a' };
+        return { fill: '#e2e8f0', stroke: '#475569' };
       };
-      gis.zoningPolygons.forEach((zp) => {
+      // 구멍(내부 링)은 자료에서 빠져 있어 큰 지역이 작은 지역을 덮을 수 있음 → 넓은 것부터 그려 작은 지역이 위에 오게
+      const ringArea = (pts: { x: number; y: number }[]) =>
+        Math.abs(pts.reduce((acc, p, i) => { const q = pts[(i + 1) % pts.length]; return acc + p.x * q.y - q.x * p.y; }, 0)) / 2;
+      [...gis.zoningPolygons].sort((p1, p2) => ringArea(p2.points) - ringArea(p1.points)).forEach((zp) => {
         if (zp.points.length < 3) return;
         const { fill, stroke } = getZoneColor(zp.uname);
         ctx.save();
@@ -2109,10 +2113,21 @@ export function renderSiteDiaPlateToCanvas(
         ctx.restore();
       });
     } else {
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.30)';
-      ctx.beginPath();
-      ctx.arc(0, 0, 320, 0, Math.PI * 2);
-      ctx.fill();
+      // 경계 자료가 없으면 아무 색이나 칠하지 않는다 — 대지 용도지역을 알면 그 색으로 옅게, 안내 문구 표시
+      const tz = gis.targetZoningName || '';
+      const zc: Record<string, string> = { 상업: 'rgba(251,113,133,0.22)', 준주거: 'rgba(251,146,60,0.22)', 주거: 'rgba(250,204,21,0.22)', 공업: 'rgba(167,139,250,0.22)', 녹지: 'rgba(74,222,128,0.22)', 관리: 'rgba(74,222,128,0.22)' };
+      const key = ['상업', '준주거', '주거', '공업', '녹지', '관리'].find((k) => tz.includes(k));
+      if (key) {
+        ctx.fillStyle = zc[key];
+        ctx.beginPath();
+        ctx.arc(0, 0, 340, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#57534e';
+      ctx.font = `600 15px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(tz ? `주변 용도지역 경계 자료 없음 — 대지: ${tz}` : '용도지역 경계 자료를 불러오지 못했습니다', 0, -290);
+      ctx.textAlign = 'left';
     }
   }
 
@@ -2335,10 +2350,10 @@ export function renderSiteDiaPlateToCanvas(
       ctx.fillStyle =
         plateId === 'road-hierarchy'
           ? 'rgba(239, 68, 68, 0.32)'
-          : 'rgba(229, 229, 227, 0.55)';
+          : 'rgba(221, 227, 234, 0.85)';
       ctx.fill();
-      ctx.strokeStyle = plateId === 'road-hierarchy' ? stroke : '#a8a29e';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = plateId === 'road-hierarchy' ? stroke : 'rgba(184,195,208,0.7)';
+      ctx.lineWidth = plateId === 'road-hierarchy' ? 1 : 0.6;
       ctx.stroke();
       ctx.restore();
       return;
@@ -2387,7 +2402,7 @@ export function renderSiteDiaPlateToCanvas(
     const ppm = gis.pxPerMeter || 1;
     // 9·15시(옅게)를 먼저, 정오(진하게)를 위에 — 정오 그림자가 가려지지 않게
     const hours = plateId === 'sun-shadow' ? [9, 15, 12] : [12];
-    const tones = plateId === 'sun-shadow' ? ['#e2ddd7', '#e2ddd7', '#aaa29a'] : ['#cdc7c1'];
+    const tones = plateId === 'sun-shadow' ? ['#e1e6ee', '#e1e6ee', '#aab6c8'] : ['#d3dae4'];
     hours.forEach((hr, hi) => {
       const sun = sunPosition(lat, lng, WINTER_SOLSTICE_DOY, hr);
       ctx.fillStyle = tones[hi];
@@ -2432,8 +2447,10 @@ export function renderSiteDiaPlateToCanvas(
 
     const { fill, stroke } = getBuildingColorForPlate(b, plateId, st.palette);
     ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.9;
+    // 색으로 구분하는 도판은 검은 외곽선 대신 옅은 머리카락 선 — 덩어리감은 살리고 무겁지 않게
+    const softEdge = fill !== stroke && !/^rgba\(255,255,255,0\)/.test(fill) && plateId !== 'nolli-map';
+    ctx.strokeStyle = softEdge ? 'rgba(28,25,23,0.30)' : stroke;
+    ctx.lineWidth = softEdge ? 0.5 : 0.9;
 
     if (b.points && b.points.length >= 3) {
       ctx.beginPath();
@@ -2473,19 +2490,22 @@ export function renderSiteDiaPlateToCanvas(
   // 4. Target Site Parcel at (gis.targetParcelOffset)
   ctx.save();
   ctx.translate(gis.targetParcelOffset.x, gis.targetParcelOffset.y);
-  ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
-  ctx.strokeStyle = '#ef4444';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([7, 4]);
   ctx.beginPath();
   gis.targetParcelPolygon.forEach((pt, idx) => {
     if (idx === 0) ctx.moveTo(pt.x, pt.y);
     else ctx.lineTo(pt.x, pt.y);
   });
   ctx.closePath();
-  ctx.fill();
+  ctx.lineJoin = 'round';
+  // 흰 후광 → 반투명 채움 → 또렷한 실선: 어떤 바탕색 위에서도 대지가 먼저 읽히게
+  ctx.strokeStyle = plateId === 'void-ground' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 6;
   ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(225, 29, 72, 0.24)';
+  ctx.fill();
+  ctx.strokeStyle = '#e11d48';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
   ctx.restore();
 
   // 5. Analytical Overlays
@@ -2606,8 +2626,9 @@ export function renderSiteDiaPlateToCanvas(
 
   // Outer Frame Border
   ctx.save();
-  ctx.strokeStyle = '#0a0a0a';
-  ctx.lineWidth = 2;
+  const uF = W / 800;
+  ctx.strokeStyle = '#1c1917';
+  ctx.lineWidth = 1.4 * uF;
   ctx.beginPath();
   if (frameShape === 'circle') {
     ctx.arc(centerX, centerY, frameRadius, 0, Math.PI * 2);
@@ -2620,6 +2641,26 @@ export function renderSiteDiaPlateToCanvas(
     );
   }
   ctx.stroke();
+  // 방위 눈금 링 (10°마다, 45°는 길게) — 원형 틀에서만
+  if (frameShape === 'circle') {
+    const r0 = frameRadius + 5 * uF;
+    ctx.strokeStyle = 'rgba(28,25,23,0.55)';
+    for (let deg = 0; deg < 360; deg += 10) {
+      const a = (deg * Math.PI) / 180;
+      const major = deg % 45 === 0;
+      const len = (major ? 7 : 3.5) * uF;
+      ctx.lineWidth = (major ? 1 : 0.6) * uF;
+      ctx.beginPath();
+      ctx.moveTo(centerX + Math.sin(a) * r0, centerY - Math.cos(a) * r0);
+      ctx.lineTo(centerX + Math.sin(a) * (r0 + len), centerY - Math.cos(a) * (r0 + len));
+      ctx.stroke();
+    }
+    ctx.lineWidth = 0.6 * uF;
+    ctx.strokeStyle = 'rgba(28,25,23,0.18)';
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, r0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // 대지 표식 (도판 중심)
   if (st.siteMarker !== 'none') {
@@ -2703,12 +2744,13 @@ export function renderSiteDiaPlateToCanvas(
     const sx = centerX - frameRadius;
     const sy = centerY + frameRadius + 14 * u;
     ctx.save();
-    ctx.fillStyle = '#0a0a0a';
-    ctx.fillRect(sx, sy, len / 2, 4 * u);
-    ctx.strokeStyle = '#0a0a0a';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(sx, sy, len, 4 * u);
-    ctx.font = `600 ${9 * u}px monospace`;
+    ctx.fillStyle = '#1c1917';
+    for (let k = 0; k < 4; k++) if (k % 2 === 0) ctx.fillRect(sx + (len / 4) * k, sy, len / 4, 3 * u);
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 0.6 * u;
+    ctx.strokeRect(sx, sy, len, 3 * u);
+    ctx.fillStyle = '#57534e';
+    ctx.font = `500 ${9 * u}px monospace`;
     ctx.textAlign = 'left';
     ctx.fillText('0', sx, sy + 15 * u);
     ctx.textAlign = 'right';
@@ -2718,18 +2760,22 @@ export function renderSiteDiaPlateToCanvas(
 
   if (includeHeaderAndLegend && st.showTitle) {
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#0a0a0a';
-    ctx.font = `800 ${11 * u}px monospace`;
-    ctx.fillText(`PLATE ${plateMeta.code} // ${plateMeta.titleEn}`, 24 * u, 28 * u);
+    ctx.fillStyle = '#e11d48';
+    ctx.font = `700 ${10 * u}px monospace`;
+    ctx.fillText(`${plateMeta.code}`, 24 * u, 28 * u);
+    const codeW = ctx.measureText(`${plateMeta.code}`).width;
+    ctx.fillStyle = '#a8a29e';
+    ctx.fillText(`  ${plateMeta.titleEn}`, 24 * u + codeW, 28 * u);
 
-    ctx.font = `800 ${18 * u}px ${FONT_FAMILY}`;
-    ctx.fillText(plateMeta.titleKo, 24 * u, 50 * u);
+    ctx.fillStyle = '#1c1917';
+    ctx.font = `800 ${19 * u}px ${FONT_FAMILY}`;
+    ctx.fillText(plateMeta.titleKo, 24 * u, 51 * u);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#525252';
-    ctx.font = `600 ${10 * u}px monospace`;
+    ctx.fillStyle = '#a8a29e';
+    ctx.font = `500 ${10 * u}px monospace`;
     ctx.fillText(
-      `R=${radiusMeters}M | ${lat.toFixed(4)}N ${lng.toFixed(4)}E`,
+      `${lat.toFixed(4)} N · ${lng.toFixed(4)} E · r ${radiusMeters} m`,
       W - 24 * u,
       28 * u
     );
@@ -2740,7 +2786,7 @@ export function renderSiteDiaPlateToCanvas(
 
   if (includeHeaderAndLegend && st.showLegend) {
     const legY = H - 46 * u;
-    ctx.strokeStyle = '#0a0a0a';
+    ctx.strokeStyle = '#d6d3d1';
     ctx.lineWidth = u;
     ctx.beginPath();
     ctx.moveTo(24 * u, legY - 12 * u);
@@ -2761,21 +2807,24 @@ export function renderSiteDiaPlateToCanvas(
       const leg = walkLabels[i] ? { ...leg0, label: walkLabels[i] } : leg0;
       const lx = 24 * u + i * colW;
       ctx.fillStyle = plateId === 'building-use' ? useCols[i] ?? leg.color : leg.color;
-      ctx.strokeStyle = '#0a0a0a';
-      ctx.lineWidth = u;
-      ctx.fillRect(lx, legY, box, box);
-      ctx.strokeRect(lx, legY, box, box);
+      ctx.beginPath();
+      if ((ctx as any).roundRect) (ctx as any).roundRect(lx, legY, box, box, 3 * u);
+      else ctx.rect(lx, legY, box, box);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(28,25,23,0.25)';
+      ctx.lineWidth = 0.6 * u;
+      ctx.stroke();
 
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#0a0a0a';
+      ctx.fillStyle = '#292524';
       // 칸 너비에 맞춰 글자 크기를 줄임
-      let fs = 14 * u;
+      let fs = 13 * u;
       const label = koLabel(leg.label);
-      ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
+      ctx.font = `600 ${fs}px ${FONT_FAMILY}`;
       const maxW = colW - box - 10 * u;
       while (fs > 7 * u && ctx.measureText(label).width > maxW) {
         fs -= 0.5 * u;
-        ctx.font = `700 ${fs}px ${FONT_FAMILY}`;
+        ctx.font = `600 ${fs}px ${FONT_FAMILY}`;
       }
       ctx.fillText(label, lx + box + 6 * u, legY + 11.5 * u);
     });
