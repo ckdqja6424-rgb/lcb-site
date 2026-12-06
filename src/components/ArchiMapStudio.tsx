@@ -3211,7 +3211,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             <div className="font-black text-white mb-1">이 화면에서 할 수 있는 것</div>
             <div>① <b className="text-white">2D·3D 모두</b> 건물·필지를 클릭해 대장 확인 (<b className="text-amber-300">Shift+클릭</b> 다중필지 합필)</div>
             <div>② 아래 <b className="text-white">계획 매스</b>로 법규 볼륨 및 <b className="text-orange-300">동지 일조침해 전·후</b> 실시간 검토</div>
-            <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 일조·조망·천공개방율·경사 분석</div>
+            <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 일조·그림자·일조시간·경사·도보 분석</div>
             <div>④ 상단 <b className="text-sky-300">스케치업 DAE</b> · <b className="text-amber-300">라이노 DXF</b> · <b className="text-white">통합 ZIP</b> 저장</div>
           </div>
           {/* 01. AREA */}
