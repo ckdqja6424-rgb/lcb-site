@@ -231,15 +231,27 @@ export const MapModal: React.FC<MapModalProps> = ({
         if (m) {
           const suffix = (m[1] ? '2' : '1') + m[2].padStart(4, '0') + (m[3] || '0').padStart(4, '0');
           const d = 0.0009;
-          const boxJson = await fetchVWorldJson(
-            `${base}&geomFilter=BOX(${lng - d},${lat - d},${lng + d},${lat + d})&size=1000`
-          );
-          const list: any[] = boxJson?.response?.result?.featureCollection?.features || [];
-          feat = list.find((f) => String(f?.properties?.pnu || '').endsWith(suffix)) || null;
+          // 일시적으로 빈 응답이 오는 경우가 있어 한 번 더 시도
+          for (let attempt = 0; attempt < 2 && !feat; attempt++) {
+            if (attempt > 0) await new Promise((r) => setTimeout(r, 700));
+            try {
+              const boxJson = await fetchVWorldJson(
+                `${base}&geomFilter=BOX(${lng - d},${lat - d},${lng + d},${lat + d})&size=1000`
+              );
+              const list: any[] = boxJson?.response?.result?.featureCollection?.features || [];
+              feat = list.find((f) => String(f?.properties?.pnu || '').endsWith(suffix)) || null;
+              if (list.length > 0 && !feat) break; // 응답은 왔는데 그 지번이 없으면 재시도 의미 없음
+            } catch {
+              /* retry */
+            }
+          }
         }
         if (!feat) {
           const json = await fetchVWorldJson(`${base}&geomFilter=POINT(${lng} ${lat})&size=1`);
           feat = json?.response?.result?.featureCollection?.features?.[0];
+          // 주소로 왔는데 그 지번을 못 찾았고, 좌표가 도로·구거·하천·철도 위라면 미리 고르지 않는다 (엉뚱한 띠 모양 필지 방지)
+          const jb = String(feat?.properties?.jibun || '').trim();
+          if (m && /(도|구|천|철|제)$/.test(jb)) feat = null;
         }
         if (!feat?.geometry) return;
         const gType = feat.geometry.type;
@@ -434,13 +446,24 @@ export const MapModal: React.FC<MapModalProps> = ({
 
     // 지도가 처음 그려질 때의 moveend는 건너뛴다 (지정해 둔 주소를 좌표 아래 다른 필지 주소로 덮어쓰지 않게)
     let firstMoveEnd = true;
+    let lastCenter3857: number[] | null = map.getView().getCenter() || null;
     map.on('moveend', () => {
-      if (firstMoveEnd) {
-        firstMoveEnd = false;
-        return;
-      }
       const currentView = map.getView();
       const center3857 = currentView.getCenter();
+      if (firstMoveEnd) {
+        firstMoveEnd = false;
+        lastCenter3857 = center3857 || lastCenter3857;
+        return;
+      }
+      // 창 크기 변경·확대/축소처럼 중심이 거의 그대로면 주소를 다시 찾지 않는다 (지정한 지번이 옆 필지로 바뀌는 문제)
+      const movedM =
+        center3857 && lastCenter3857
+          ? Math.hypot(center3857[0] - lastCenter3857[0], center3857[1] - lastCenter3857[1])
+          : Infinity;
+      const z0 = currentView.getZoom();
+      if (typeof z0 === 'number') setZoomLevel(Math.round(z0));
+      if (movedM < 10) return;
+      lastCenter3857 = center3857 || lastCenter3857;
       if (center3857) {
         const [lng, lat] = toLonLat(center3857);
         const roundedLat = +lat.toFixed(5);
@@ -877,15 +900,15 @@ export const MapModal: React.FC<MapModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-950/75 backdrop-blur-xs flex items-center justify-center p-4 select-none">
-      <div className="w-full max-w-6xl bg-white border-2 border-neutral-950 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 bg-neutral-950/75 backdrop-blur-xs flex items-center justify-center p-0 md:p-4 select-none">
+      <div className="w-full max-w-6xl bg-white md:border-2 border-neutral-950 shadow-2xl overflow-hidden flex flex-col h-[100dvh] md:h-auto max-h-[100dvh] md:max-h-[92vh]">
         {/* Modal Header (BIG/OMA Stark Black Bar) */}
-        <div className="px-6 py-4 bg-neutral-950 text-white flex items-center justify-between">
+        <div className="px-4 md:px-6 py-3 md:py-4 bg-neutral-950 text-white flex items-start md:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-black tracking-tight">
               분석할 대지를 지정하세요
             </h2>
-            <ol className="flex items-center gap-1.5 mt-2 text-[11px]">
+            <ol className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px]">
               {[
                 { n: 1, label: '주소 검색', done: selectedAddress.trim().length > 0 },
                 { n: 2, label: '지도에서 필지 클릭', done: pickedMapParcels.length > 0 },
@@ -893,7 +916,7 @@ export const MapModal: React.FC<MapModalProps> = ({
               ].map((st, i, arr) => {
                 const active = !st.done && (i === 0 || arr[i - 1].done);
                 return (
-                  <li key={st.n} className="flex items-center gap-1.5">
+                  <li key={st.n} className="flex items-center gap-1.5 whitespace-nowrap">
                     <span
                       className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
                         st.done
@@ -913,10 +936,10 @@ export const MapModal: React.FC<MapModalProps> = ({
             </ol>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 md:gap-3 shrink-0">
             <button
               onClick={onClose}
-              className="text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-400"
+              className="hidden sm:inline-block text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-400"
               title="지정하지 않고 예시 대지(성수동2가 315-71)로 둘러봅니다"
             >
               예시 대지로 둘러보기
@@ -933,9 +956,9 @@ export const MapModal: React.FC<MapModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 grid grid-cols-12 min-h-[540px] overflow-hidden">
+        <div className="flex-1 grid grid-cols-1 md:grid-cols-12 md:min-h-[540px] overflow-y-auto md:overflow-hidden">
           {/* Left Column: Address Search & Cadastral Controls */}
-          <div className="col-span-4 border-r border-neutral-950 p-5 flex flex-col justify-between bg-white overflow-y-auto">
+          <div className="order-2 md:order-1 md:col-span-4 border-t md:border-t-0 md:border-r border-neutral-950 p-4 md:p-5 flex flex-col justify-between bg-white md:overflow-y-auto">
             <div className="space-y-4">
               {/* VWorld Address Search Form + Current GPS Button */}
               <form onSubmit={handleSearchAddress}>
@@ -1196,9 +1219,9 @@ export const MapModal: React.FC<MapModalProps> = ({
           </div>
 
           {/* Right Column: OpenLayers VWorld Map Viewport */}
-          <div className="col-span-8 relative bg-neutral-200 flex flex-col">
+          <div className="order-1 md:order-2 md:col-span-8 relative bg-neutral-200 flex flex-col min-h-[58dvh] md:min-h-0">
             {/* Floating VWorld Base Layer Mode Buttons & Zoom Controls */}
-            <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
+            <div className="absolute top-2 md:top-4 left-2 md:left-4 right-2 md:right-4 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
               <div className="flex items-center bg-white border border-neutral-950 shadow-lg pointer-events-auto">
                 {(
                   [
@@ -1220,7 +1243,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                     key={mode.id}
                     type="button"
                     onClick={() => setBaseLayerMode(mode.id)}
-                    className={`px-3.5 py-2 text-xs font-black uppercase transition-colors ${
+                    className={`px-2.5 md:px-3.5 py-2 text-xs font-black whitespace-nowrap transition-colors ${
                       idx > 0 ? 'border-l border-neutral-950' : ''
                     } ${
                       baseLayerMode === mode.id
@@ -1302,7 +1325,7 @@ export const MapModal: React.FC<MapModalProps> = ({
             </div>
 
             {/* Modal Footer */}
-            <div className="px-6 py-4 bg-white border-t border-neutral-950 flex items-center justify-between">
+            <div className="px-3 md:px-6 py-3 md:py-4 bg-white border-t border-neutral-950 flex items-center justify-between gap-3">
               <div className="min-w-0 text-xs">
                 {pickedMapParcels.length > 0 ? (
                   <>
@@ -1318,11 +1341,11 @@ export const MapModal: React.FC<MapModalProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-700 text-xs font-bold"
+                  className="hidden sm:inline-block px-4 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-700 text-xs font-bold"
                 >
                   닫기
                 </button>
@@ -1330,7 +1353,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   type="button"
                   disabled={isCapturing}
                   onClick={handleCaptureOpenLayersMap}
-                  className="px-6 py-3 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-black flex items-center gap-2 shadow-lg shrink-0"
+                  className="px-4 md:px-6 py-3 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-black flex items-center gap-2 shadow-lg shrink-0 whitespace-nowrap"
                 >
                   {isCapturing && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>{isCapturing ? '지도 캡처 중…' : '이 대지로 분석 시작 →'}</span>
