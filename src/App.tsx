@@ -62,6 +62,7 @@ function parseInitialUrlState() {
     radius: 250 as 250 | 500 | 1000,
     addr: '서울특별시 성동구 성수동2가 315-71',
     view: 'plate-deck' as 'plate-deck' | 'editor' | 'archimap',
+    fromLink: false,
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -76,6 +77,8 @@ function parseInitialUrlState() {
       lng: Number.isFinite(lng) && lng >= 124 && lng <= 132 ? lng : defaults.lng,
       radius: (rRaw === 500 || rRaw === 1000 ? rRaw : 250) as 250 | 500 | 1000,
       addr: addr || defaults.addr,
+      // 공유 링크(좌표 포함)로 들어온 경우에만 바로 분석 화면을 보여 준다
+      fromLink: Number.isFinite(lat) && Number.isFinite(lng),
       view:
         viewRaw === 'editor' || viewRaw === 'archimap' || viewRaw === 'plate-deck'
           ? viewRaw
@@ -144,7 +147,8 @@ export const App: React.FC = () => {
     useState<DiagramThemeId>('arch-monochrome');
   const activeThemeRef = useRef<DiagramThemeId>('arch-monochrome');
 
-  const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(false);
+  // 처음 들어오면 대지 지정부터 (공유 링크로 들어온 경우는 바로 결과)
+  const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(!initUrl.fromLink);
 
   const [activeTool, setActiveTool] = useState<DiagramToolType>('select');
   const activeToolRef = useRef<DiagramToolType>('select');

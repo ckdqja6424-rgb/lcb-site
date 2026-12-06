@@ -432,7 +432,13 @@ export const MapModal: React.FC<MapModalProps> = ({
       }
     });
 
+    // 지도가 처음 그려질 때의 moveend는 건너뛴다 (지정해 둔 주소를 좌표 아래 다른 필지 주소로 덮어쓰지 않게)
+    let firstMoveEnd = true;
     map.on('moveend', () => {
+      if (firstMoveEnd) {
+        firstMoveEnd = false;
+        return;
+      }
       const currentView = map.getView();
       const center3857 = currentView.getCenter();
       if (center3857) {
@@ -871,14 +877,21 @@ export const MapModal: React.FC<MapModalProps> = ({
               STEP 01 // SITE DESIGNATION & VWORLD GIS LINK
             </div>
             <h2 className="text-base font-black tracking-tight mt-0.5">
-              대지 위치 지정 및 브이월드 지적도·항공사진 연동
+              분석할 대지를 지정하세요
             </h2>
+            <p className="text-[11px] text-neutral-400 mt-0.5">
+              ① 주소 검색 또는 지도에서 필지 클릭 (Shift+클릭으로 합필) → ② 오른쪽 아래 실행 버튼
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="font-mono text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300">
-              VWORLD KEY: {vworldApiKey.slice(0, 8)}...
-            </span>
+            <button
+              onClick={onClose}
+              className="font-mono text-[11px] px-2.5 py-1 border border-neutral-700 text-neutral-300 hover:text-white hover:border-neutral-400"
+              title="지정하지 않고 예시 대지(성수동2가 315-71)로 둘러봅니다"
+            >
+              예시 대지로 둘러보기
+            </button>
             <button
               onClick={onClose}
               className="p-1.5 bg-white text-neutral-950 hover:bg-neutral-200 transition-colors"
@@ -915,6 +928,8 @@ export const MapModal: React.FC<MapModalProps> = ({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
+                      autoFocus
+                      onFocus={(e) => e.currentTarget.select()}
                       placeholder="지번 또는 도로명 주소 입력..."
                       className="w-full pl-9 pr-3 py-2 bg-white text-xs font-bold text-neutral-950 focus:outline-none"
                     />
