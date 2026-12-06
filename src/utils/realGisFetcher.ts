@@ -96,6 +96,8 @@ export interface RealGisParcel {
   jimok: string; // '대', '전', '답', '임', '공' 등
   jimokName: string; // '대', '도로', '전', '답', '임야', '공원', '학교용지' 등
   areaSqm: number;
+  /** true = 토지특성(대장) 면적, false = 지적 도형에서 계산한 면적 */
+  areaFromRegistry?: boolean;
   zoningName?: string;
   zoningCategory?: RealGisZoningPolygon['category'];
   officialPricePerSqm?: number; // 개별공시지가 (원/㎡)
@@ -206,6 +208,8 @@ export interface RealSiteGisDataset {
   targetParcelPolygon: GisPoint[];
   targetParcelOffset: GisPoint;
   targetSiteAreaSqm: number;
+  /** 대지면적 출처: true = 토지대장(토지특성) 면적, false = 지적 도형 계산값 */
+  targetAreaFromRegistry?: boolean;
   targetSubParcels?: RealGisParcel[];
   targetJibun?: string;
   targetPnu?: string;
@@ -1290,13 +1294,17 @@ async function fetchNsdiLandCharacteristicsWfs(
       )},${westLng.toFixed(6)},${northLat.toFixed(6)},${eastLng.toFixed(
         6
       )},EPSG:4326&maxFeatures=1000&resultType=results&srsName=EPSG:4326`;
-      try {
-        const data = await fetchVWorldNedWfsJsonp(wfsPath, 7500);
-        if (Array.isArray(data?.features) && data.features.length > 0) {
-          return data.features;
+      // 토지대장 면적·공시지가의 출처라 한 번 더 시도 (가끔 응답이 끊김)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const data = await fetchVWorldNedWfsJsonp(wfsPath, attempt === 0 ? 7500 : 9000);
+          if (Array.isArray(data?.features) && data.features.length > 0) {
+            return data.features;
+          }
+          if (Array.isArray(data?.features)) return []; // 정상 응답인데 필지가 없음
+        } catch {
+          // 다음 시도
         }
-      } catch {
-        // Ignore
       }
       return [];
     })
@@ -1995,6 +2003,7 @@ export async function fetchRealSiteGisData(
         points: GisPoint[];
         offset: GisPoint;
         areaSqm: number;
+        areaFromRegistry?: boolean;
         jibun: string;
         pnu?: string;
         jimokName?: string;
@@ -2146,6 +2155,7 @@ export async function fetchRealSiteGisData(
 
         parcels.push({
           id: `vw-parcel-${idx}`,
+          areaFromRegistry: !isNaN(registryArea) && registryArea > 0,
           pnu,
           x: cx,
           y: cy,
@@ -2694,6 +2704,7 @@ export async function fetchRealSiteGisData(
                 points: best.points,
                 offset: { x: best.x, y: best.y },
                 areaSqm: best.areaSqm,
+                areaFromRegistry: best.areaFromRegistry,
                 jibun: best.jibun,
                 pnu: best.pnu,
                 jimokName: best.jimokName,
@@ -2714,6 +2725,7 @@ export async function fetchRealSiteGisData(
         points: GisPoint[];
         offset: GisPoint;
         areaSqm: number;
+        areaFromRegistry?: boolean;
         jibun?: string;
         pnu?: string;
         jimokName?: string;
@@ -2750,6 +2762,7 @@ export async function fetchRealSiteGisData(
         targetParcelPolygon,
         targetParcelOffset,
         targetSiteAreaSqm,
+        targetAreaFromRegistry: !!cand?.areaFromRegistry,
         targetJibun: cand?.jibun,
         targetPnu: cand?.pnu,
         targetJimokName: cand?.jimokName,
@@ -2810,6 +2823,7 @@ export function getCachedOrFallbackGisData(
       targetParcelPolygon: merged.polygon,
       targetParcelOffset: merged.offset,
       targetSiteAreaSqm: merged.areaSqm,
+      targetAreaFromRegistry: customList.every((p) => p.areaFromRegistry),
       targetSubParcels: customList,
       targetJibun: merged.jibunLabel,
       targetZoningName: merged.zoningName || base.targetZoningName,

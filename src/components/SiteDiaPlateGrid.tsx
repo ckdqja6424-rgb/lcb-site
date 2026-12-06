@@ -660,7 +660,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     const lines = [
       `대지: ${address}`,
       `용도지역: ${metrics.primaryZoning}`,
-      metrics.siteAreaSqm != null ? `대지면적: ${metrics.siteAreaSqm.toLocaleString()}㎡` : null,
+      metrics.siteAreaSqm != null ? `대지면적: ${metrics.siteAreaSqm.toLocaleString()}㎡${metrics.siteAreaFromRegistry ? '' : ' (지적도 도형 계산값)'}` : null,
       metrics.avgElevM != null ? `대지 표고: ${metrics.avgElevM}m` : null,
       `주변 ${radiusMeters}m: 건물 ${metrics.buildingCount.toLocaleString()}동` +
         (metrics.avgFloors != null ? `, 평균 ${metrics.avgFloors}층` : '') +
@@ -839,7 +839,7 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               <div className="p-4 bg-neutral-50 border-r border-neutral-950 text-xs font-black text-neutral-950">대지</div>
               <div className="grid grid-cols-2 md:grid-cols-3 divide-x divide-neutral-200">
                 <Stat loading={isLoadingRealGis} label="용도지역" value={metrics.primaryZoning} sub="대지 중심 기준" />
-                <Stat loading={isLoadingRealGis} label="대지면적" value={metrics.siteAreaSqm != null ? `${metrics.siteAreaSqm.toLocaleString()}㎡` : '—'} sub={metrics.siteAreaSqm != null ? '선택 필지' : '필지를 선택하면 표시'} />
+                <Stat loading={isLoadingRealGis} label="대지면적" value={metrics.siteAreaSqm != null ? `${metrics.siteAreaSqm.toLocaleString()}㎡` : '—'} sub={metrics.siteAreaSqm != null ? (metrics.siteAreaFromRegistry ? '토지대장 면적' : '지적도 도형 계산값 · 대장과 다를 수 있음') : '필지를 선택하면 표시'} />
                 <Stat loading={isLoadingRealGis} label="대지 표고" value={metrics.avgElevM != null ? `${metrics.avgElevM}m` : '—'} sub={metrics.elevRangeM != null ? `범위 안 높낮이 ${metrics.elevRangeM}m` : '지형 데이터 없음'} />
               </div>
             </div>

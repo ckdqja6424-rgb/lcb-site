@@ -76,6 +76,8 @@ export interface SiteAnalysisMetrics {
   lng: number;
   isRealGis: boolean;
   siteAreaSqm: number | null;
+  /** true = 토지대장 면적, false = 지적 도형 계산값 */
+  siteAreaFromRegistry: boolean;
   buildingCount: number;
   avgFloors: number | null;
   maxFloors: number | null;
@@ -232,6 +234,7 @@ export function computeSiteAnalysisMetrics(
     lng,
     isRealGis: gis.isRealGisData,
     siteAreaSqm,
+    siteAreaFromRegistry: !!gis.targetAreaFromRegistry,
     buildingCount: count,
     avgFloors: avgF,
     maxFloors: maxF,

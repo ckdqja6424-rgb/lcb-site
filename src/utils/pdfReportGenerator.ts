@@ -31,6 +31,8 @@ export interface EvaluatedAltSummary {
   infringedCount: number;
   totalCostEok: number;
   roiPercent: number;
+  maxLossMinutes?: number;
+  parts?: import('./koreanBuildingCodeEngine').MassVolumePart[];
 }
 
 export interface PdfBookletPayload {

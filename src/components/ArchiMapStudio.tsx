@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
+import { renderAltComparisonBoard } from '../utils/altComparisonBoard';
 import {
   ArchiEnvAnalysisId,
   ARCHIMAP_17_ENV_ANALYSES,
@@ -542,6 +543,33 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     notifyStudio(`${activeAltId.toUpperCase()} 대안에 현재 배치·층수가 저장되었습니다.`);
   };
 
+  const handleDownloadAltBoard = () => {
+    const cv = document.createElement('canvas');
+    renderAltComparisonBoard(cv, {
+      address,
+      zoningName: gis.targetZoningName || zoningRule.zoningKey,
+      siteAreaSqm: activeTargetSite.areaSqm,
+      siteAreaFromRegistry: combinedParcels.length > 0 ? combinedParcels.every((p) => p.areaFromRegistry) : !!gis.targetAreaFromRegistry,
+      maxBcr: zoningRule.ordinanceMaxBcr,
+      maxFar: zoningRule.ordinanceMaxFar,
+      sitePolygon: activeTargetSite.polygon,
+      siteOffset: activeTargetSite.offset,
+      gis,
+      alts: evaluatedAlts.map((ea) => ({ ...ea, parts: ea.parts || [] })),
+      activeIndex: evaluatedAlts.findIndex((ea) => ea.id === activeAltId),
+    });
+    cv.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LCB_매스대안비교_${(activeTargetSite.jibunLabel || 'site').replace(/\s+/g, '')}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }, 'image/png');
+    notifyStudio('매스 대안 비교 도판(A3 가로 PNG)을 내려받았습니다.');
+  };
+
   // 5-Typology Multi-Part 3D Massing Volumes (`block`, `podium-tower`, `courtyard`, `l-wing`, `stepped-solar`)
   const generatedMass = useMemo(
     () =>
@@ -790,6 +818,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         infringedCount: sImp.infringedCount,
         totalCostEok: pf.totalProjectCostEok,
         roiPercent: pf.roiPercent,
+        maxLossMinutes: sImp.maxLossMinutes,
+        parts: vol.parts,
       };
     });
   }, [
@@ -3460,6 +3490,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                       {newMassMetrics.siteArea.toLocaleString()} ㎡ ({activeTargetSite.parcelCount}필지)
                     </span>
                   </div>
+                  {!(combinedParcels.length > 0 ? combinedParcels.every((p) => p.areaFromRegistry) : gis.targetAreaFromRegistry) && newMassMetrics.siteArea > 0 && (
+                    <div className="text-[9px] text-amber-300">
+                      토지대장 면적을 못 받아 지적도 도형으로 계산한 값입니다 — 토지이음·토지대장과 몇 ㎡ 다를 수 있어요.
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-neutral-400">건축면적 / 지상연면적</span>
                     <span className="font-mono font-bold text-white">
@@ -4478,12 +4513,22 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     <span className="font-mono text-[10px] font-bold text-red-400 uppercase">
                       신축 매스 3대 대안 비교 (Alt A · Alt B · Alt C)
                     </span>
-                    <button
-                      onClick={handleSaveCurrentToActiveAlt}
-                      className="px-2 py-0.5 bg-neutral-800 hover:bg-neutral-700 text-[10px] font-bold text-amber-300"
-                    >
-                      현재 설정 저장
-                    </button>
+                    <div className="flex gap-1">
+                      <button
+                        onClick={handleSaveCurrentToActiveAlt}
+                        className="px-2 py-0.5 bg-neutral-800 hover:bg-neutral-700 text-[10px] font-bold text-amber-300"
+                      >
+                        현재 설정 저장
+                      </button>
+                      <button
+                        onClick={handleDownloadAltBoard}
+                        disabled={activeTargetSite.areaSqm <= 0}
+                        className="px-2 py-0.5 bg-red-600 hover:bg-red-500 disabled:opacity-40 text-[10px] font-black text-white"
+                        title="세 대안을 같은 각도의 액소노메트릭과 같은 기준 숫자로 나란히 놓은 A3 가로 도판(PNG)"
+                      >
+                        비교 도판 PNG
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-2">
