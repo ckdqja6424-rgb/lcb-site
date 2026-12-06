@@ -483,6 +483,22 @@ export function mergeParcelsIntoTargetSite(parcels: RealGisParcel[]): {
   };
 }
 
+const targetAddressByCoord = new Map<string, string>();
+
+/** 주소 문자열을 좌표에 묶어 둔다. 대상 필지를 고를 때 주소 지번(본번-부번)과 같은 필지를 먼저 찾는다. */
+export function setTargetAddressForCoord(lat: number, lng: number, address?: string): void {
+  const key = coordKey(lat, lng);
+  if (address && address.trim()) targetAddressByCoord.set(key, address.trim());
+  else targetAddressByCoord.delete(key);
+}
+
+/** "…동2가 315-71" / "…리 산 12-3" → PNU 끝 9자리(산 구분 1자리 + 본번 4 + 부번 4) */
+function pnuSuffixFromAddress(address?: string): string | null {
+  const m = String(address || '').match(/(?:^|\s)(산\s*)?(\d{1,4})(?:-(\d{1,4}))?\s*$/);
+  if (!m) return null;
+  return (m[1] ? '2' : '1') + m[2].padStart(4, '0') + (m[3] || '0').padStart(4, '0');
+}
+
 export function setCustomTargetParcelsForCoord(
   lat: number,
   lng: number,
@@ -2653,8 +2669,14 @@ export async function fetchRealSiteGisData(
         };
         let best: RealGisParcel | null = null;
         let bestD = Infinity;
-        for (const p of parcels) {
-          if (NON_SITE.test(p.jimokName || '')) continue;
+        // 1순위: 주소 지번과 PNU가 같은 필지 (좌표가 옆 도로·구거에 찍혀도 정확히 잡힌다)
+        const wantSuffix = pnuSuffixFromAddress(targetAddressByCoord.get(coordKey(lat, lng)));
+        const byJibun = wantSuffix
+          ? parcels.find((p) => p.pnu && p.pnu.length === 19 && p.pnu.endsWith(wantSuffix) &&
+              Math.hypot(p.x, p.y) / pxPerMeter <= 80)
+          : undefined;
+        for (const p of byJibun ? [byJibun] : parcels) {
+          if (p !== byJibun && NON_SITE.test(p.jimokName || '')) continue;
           const w = p.points.map((q) => ({ x: p.x + q.x, y: p.y + q.y }));
           if (w.length < 3) continue;
           let d = isPointInPolygon({ x: 0, y: 0 }, w) ? 0 : Infinity;
@@ -2665,7 +2687,7 @@ export async function fetchRealSiteGisData(
           }
         }
         targetParcelCandidate =
-          best && bestD / pxPerMeter <= 40
+          best && (best === byJibun || bestD / pxPerMeter <= 40)
             ? {
                 dist: bestD,
                 containsCenter: bestD === 0,

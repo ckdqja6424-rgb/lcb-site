@@ -27,6 +27,7 @@ import {
   fetchRealSiteGisData,
   latLngToCanvasOffset,
   setCustomTargetParcelsForCoord,
+  setTargetAddressForCoord,
 } from '../utils/realGisFetcher';
 import { fetchVWorldJson } from '../utils/vworldApi';
 
@@ -678,6 +679,7 @@ export const MapModal: React.FC<MapModalProps> = ({
         mapBbox = [westLng, southLat, eastLng, northLat];
       }
 
+      setTargetAddressForCoord(coords.lat, coords.lng, selectedAddress);
       // Pre-fetch real GIS building footprints, road network, zoning, and transit for the exact mapBbox!
       const ds = await fetchRealSiteGisData(
         coords.lat,

@@ -37,6 +37,7 @@ import {
 } from './utils/sitediaPlates';
 import {
   fetchRealSiteGisData,
+  setTargetAddressForCoord,
   subscribeCustomTargetParcels,
 } from './utils/realGisFetcher';
 import { stitchSatelliteUnderlayDataUrl } from './utils/vworldUnderlayStitcher';
@@ -204,6 +205,8 @@ export const App: React.FC = () => {
     contrast: 0,
     locked: true,
   });
+  // 대상 필지를 주소 지번으로 고르도록 좌표별 주소를 먼저 알려 둔다 (fetch 효과보다 렌더가 먼저 돈다)
+  setTargetAddressForCoord(siteCoords.lat, siteCoords.lng, bgSettings.addressLabel || initUrl.addr);
 
   // Export Settings
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
