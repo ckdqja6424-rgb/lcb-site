@@ -295,11 +295,11 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
       '지정 대지 주변 실제 건축물 폴리곤의 주용도별(주거·상업·업무·공공) 벡터 분류',
     sourceLabel: '국토교통부 GIS · OSM Building Use',
     legends: [
-      { label: '주거 (Residential)', color: '#eab308', ratio: 'RES' },
-      { label: '상업/근생 (Commercial)', color: '#ef4444', ratio: 'COM' },
-      { label: '업무/산업 (Office/Ind)', color: '#2563eb', ratio: 'OFF' },
-      { label: '공공/문화 (Public)', color: '#10b981', ratio: 'PUB' },
-      { label: '미상/기타 (Unknown)', color: '#a8a29e', ratio: 'ETC' },
+      { label: '주거 (Residential)', color: '#f2c27b', ratio: 'RES' },
+      { label: '상업/근생 (Commercial)', color: '#ee8274', ratio: 'COM' },
+      { label: '업무/산업 (Office/Ind)', color: '#86a9d6', ratio: 'OFF' },
+      { label: '공공/문화 (Public)', color: '#6fc0a3', ratio: 'PUB' },
+      { label: '미상/기타 (Unknown)', color: '#d9d5ce', ratio: 'ETC' },
     ],
   },
   {

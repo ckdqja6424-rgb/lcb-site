@@ -228,7 +228,7 @@ const PlateCardCanvas: React.FC<{
           {plate.legends.map((leg, i) => (
             <span key={i} className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-700">
               <span
-                className="w-2.5 h-2.5 border border-neutral-950"
+                className="w-2.5 h-2.5 rounded-[3px] border border-black/20"
                 style={{ backgroundColor: plate.id === 'building-use' ? (USE_PALETTES[plateStyle.palette] || USE_PALETTES.default).colors[i] ?? leg.color : leg.color }}
               />
               {plate.id === 'transit-walk' && walkshedLegendLabels(radiusMeters)[i] ? walkshedLegendLabels(radiusMeters)[i] : cleanLegend(leg.label)}
