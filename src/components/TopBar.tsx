@@ -9,6 +9,7 @@ import {
   Grid,
   ChevronDown,
   Check,
+  Share2,
 } from 'lucide-react';
 import {
   DiagramThemeId,
@@ -42,6 +43,7 @@ interface TopBarProps {
   onExportPng: () => void;
   onExportSvg: () => void;
   onExportDxf: () => void;
+  onCopyShareLink?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -70,6 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportPng,
   onExportSvg,
   onExportDxf,
+  onCopyShareLink,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isEditingName, setIsEditingName] = useState(false);
@@ -214,7 +217,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
             <div className="text-left">
               <div className="text-[11px] font-black uppercase tracking-wider leading-none">
-                3D · 일조 · 법규
+                3D · 일조 · 법규 · 사업성
               </div>
               <div
                 className={`text-[10px] mt-0.5 leading-none ${
@@ -223,7 +226,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-neutral-500'
                 }`}
               >
-                3D 매스 · 그림자 · 최대 볼륨
+                WebGL · 조례 · 주차 · 3DM/PDF
               </div>
             </div>
           </button>
@@ -409,6 +412,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
+      {/* Global Permalink Share Button + Editor Export */}
+      <div className="flex items-center gap-2 shrink-0">
+        {onCopyShareLink && (
+          <button
+            onClick={onCopyShareLink}
+            className="px-2.5 py-1.5 bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-950 text-[11px] font-black border border-neutral-950 flex items-center gap-1.5 transition-colors"
+            title="현재 대지 좌표·주소·반경·작업 탭 상태를 그대로 복원하는 공유 링크를 클립보드에 복사합니다"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">분석 링크 복사</span>
+          </button>
+        )}
+
       {/* Right: Pure Layered Vector Export (편집 화면에서만) */}
       <div className={`items-center gap-2 relative ${workspaceView === 'editor' ? 'flex' : 'hidden'}`}>
         <button
@@ -518,6 +534,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           </>
         )}
+      </div>
       </div>
     </header>
   );

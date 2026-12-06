@@ -18,6 +18,23 @@ const sharedProxy = {
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    chunkSizeWarningLimit: 950,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('node_modules/rhino3dm')) return 'vendor-rhino3dm';
+          if (id.includes('node_modules/jspdf') || id.includes('node_modules/html2canvas'))
+            return 'vendor-pdf';
+          if (id.includes('node_modules/ol')) return 'vendor-openlayers';
+          if (id.includes('node_modules/fabric')) return 'vendor-fabric';
+          if (id.includes('node_modules/jszip')) return 'vendor-jszip';
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     host: '0.0.0.0',
     allowedHosts: true,

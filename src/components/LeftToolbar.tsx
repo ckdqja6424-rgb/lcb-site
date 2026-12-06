@@ -27,7 +27,8 @@ interface LeftToolbarProps {
       | 'polygon-green'
       | 'circle-zone'
       | 'landmark-pin'
-      | 'text-label',
+      | 'text-label'
+      | 'scale-bar',
     customText?: string
   ) => void;
   onGenerateFullPreset: () => void;
@@ -95,6 +96,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
     useState<LeftToolCategory>('site-boundary');
   // 도구 서랍은 기본으로 닫아 캔버스를 넓게 쓴다. 그리는 중에는 안내를 위해 열어 둔다.
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [confirmResetArmed, setConfirmResetArmed] = useState(false);
   const showDrawer = drawerOpen || isDrawingPolygon || activeTool === 'flow-curve-draw';
 
   return (
@@ -152,14 +154,28 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
           })}
         </div>
 
-        {/* Bottom Reset / Synthesis Preset */}
+        {/* Bottom Reset / Synthesis Preset (2-click non-blocking confirmation) */}
         <div className="w-full border-t border-neutral-950">
           <button
-            onClick={onGenerateFullPreset}
-            className="w-full py-3 bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-950 flex flex-col items-center justify-center gap-0.5 transition-colors"
+            onClick={() => {
+              if (!confirmResetArmed) {
+                setConfirmResetArmed(true);
+                setTimeout(() => setConfirmResetArmed(false), 2800);
+                return;
+              }
+              setConfirmResetArmed(false);
+              onGenerateFullPreset();
+            }}
+            className={`w-full py-3 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              confirmResetArmed
+                ? 'bg-red-600 text-white'
+                : 'bg-neutral-100 hover:bg-neutral-950 hover:text-white text-neutral-950'
+            }`}
             title="이 도판의 수정 내용을 지우고 처음 상태로 되돌립니다"
           >
-            <span className="text-[10px] font-bold">처음으로</span>
+            <span className="text-[10px] font-bold">
+              {confirmResetArmed ? '확인 클릭' : '처음으로'}
+            </span>
           </button>
         </div>
       </div>
@@ -329,6 +345,21 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
                 </div>
                 <div className="text-[10px] opacity-75 mt-0.5">
                   건축 미니멀 방위 기호 벡터
+                </div>
+              </button>
+
+              <button
+                onClick={() => onQuickAddElement('scale-bar')}
+                className="w-full p-3 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 border border-neutral-950 text-left transition-colors"
+              >
+                <div className="font-mono text-[10px] font-bold opacity-70">
+                  그래픽 스케일바
+                </div>
+                <div className="text-xs font-black mt-0.5">
+                  + 건축 그래픽 축척자 (0 · 50 · 100m) 추가
+                </div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  현재 대지 분석 반경에 자동 보정된 실축 스케일바
                 </div>
               </button>
             </div>

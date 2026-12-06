@@ -3,8 +3,15 @@ import 'ol/ol.css';
 import Map from 'ol/Map';
 import View from 'ol/View';
 import TileLayer from 'ol/layer/Tile';
+import VectorLayer from 'ol/layer/Vector';
 import XYZ from 'ol/source/XYZ';
 import TileWMS from 'ol/source/TileWMS';
+import VectorSource from 'ol/source/Vector';
+import Feature from 'ol/Feature';
+import Polygon from 'ol/geom/Polygon';
+import LineString from 'ol/geom/LineString';
+import Point from 'ol/geom/Point';
+import { Style, Fill, Stroke, Circle as CircleStyle } from 'ol/style';
 import { fromLonLat, toLonLat } from 'ol/proj';
 import {
   Search,
@@ -15,7 +22,12 @@ import {
 } from 'lucide-react';
 import { SiteCapturePayload, VWorldBaseLayerType } from '../types/diagram';
 import { renderUrbanMapToCanvas } from '../utils/diagramElements';
-import { fetchRealSiteGisData } from '../utils/realGisFetcher';
+import {
+  RealGisParcel,
+  fetchRealSiteGisData,
+  latLngToCanvasOffset,
+  setCustomTargetParcelsForCoord,
+} from '../utils/realGisFetcher';
 import { fetchVWorldJson } from '../utils/vworldApi';
 
 interface MapModalProps {
@@ -83,6 +95,30 @@ const PRESET_KOREA_SITES: SearchResultItem[] = [
     lng: 129.1317,
     category: '일반상업지역',
   },
+  {
+    id: 'changwon-jinhae',
+    title: '창원 진해 중원로터리 근대역사 대지',
+    address: '경상남도 창원시 진해구 통신동 9',
+    lat: 35.1489,
+    lng: 128.6594,
+    category: '일반상업지역',
+  },
+  {
+    id: 'daejeon',
+    title: '대전 둔산동 행정·업무 중심지구 대지',
+    address: '대전광역시 서구 둔산동 1420',
+    lat: 36.3519,
+    lng: 127.3849,
+    category: '중심상업지역',
+  },
+  {
+    id: 'jeju',
+    title: '제주 탑동 해안 문화복합 마스터플랜 부지',
+    address: '제주특별자치도 제주시 삼도이동 1260',
+    lat: 33.5178,
+    lng: 126.5236,
+    category: '준주거지역',
+  },
 ];
 
 function getVWorldWmtsUrl(
@@ -113,6 +149,21 @@ export const MapModal: React.FC<MapModalProps> = ({
   const olMapRef = useRef<Map | null>(null);
   const baseTileLayerRef = useRef<TileLayer<XYZ> | null>(null);
   const cadastralWmsLayerRef = useRef<TileLayer<TileWMS> | null>(null);
+  const parcelVectorSourceRef = useRef<VectorSource | null>(null);
+
+  interface PickedMapParcel {
+    pnu: string;
+    jibun: string;
+    jimok: string;
+    areaSqm: number;
+    jiga?: number;
+    ringLngLat: [number, number][];
+  }
+  const [pickedMapParcels, setPickedMapParcels] = useState<PickedMapParcel[]>([]);
+  const [isDrawingCustomPoly, setIsDrawingCustomPoly] = useState<boolean>(false);
+  const [draftPolyPts, setDraftPolyPts] = useState<[number, number][]>([]);
+  const isDrawingPolyRef = useRef<boolean>(false);
+  isDrawingPolyRef.current = isDrawingCustomPoly;
 
   const [baseLayerMode, setBaseLayerMode] =
     useState<VWorldBaseLayerType>('Base_Satellite');
@@ -163,6 +214,109 @@ export const MapModal: React.FC<MapModalProps> = ({
     [vworldApiKey]
   );
 
+  // Query exact VWorld Cadastral Parcel Polygon (`LP_PA_CBND_BUBUN`) at clicked coordinate!
+  const fetchParcelAtLngLat = useCallback(
+    async (lng: number, lat: number, appendMerge: boolean) => {
+      if (!vworldApiKey) return;
+      try {
+        const domain = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+        const rel = `/req/data?service=data&request=GetFeature&data=LP_PA_CBND_BUBUN&key=${vworldApiKey}&domain=${encodeURIComponent(
+          domain
+        )}&geomFilter=POINT(${lng} ${lat})&crs=EPSG:4326&format=json&size=1`;
+        const json = await fetchVWorldJson(rel);
+        const feat = json?.response?.result?.featureCollection?.features?.[0];
+        if (!feat?.geometry) return;
+        const gType = feat.geometry.type;
+        const rawRing: number[][] =
+          gType === 'Polygon'
+            ? feat.geometry.coordinates?.[0]
+            : gType === 'MultiPolygon'
+            ? feat.geometry.coordinates?.[0]?.[0]
+            : [];
+        if (!Array.isArray(rawRing) || rawRing.length < 4) return;
+
+        const props = feat.properties || {};
+        const pnu = String(props.pnu || `${lng.toFixed(5)}_${lat.toFixed(5)}`);
+        const jibun = String(props.jibun || props.addr || '선택 필지').trim();
+        const jimok = jibun.slice(-1) || '대';
+        const jigaRaw = parseFloat(String(props.jiga || ''));
+
+        // Approximate area in sqm using local metric projection
+        const mLat = 111132.92;
+        const mLng = 111412.84 * Math.cos((lat * Math.PI) / 180);
+        let area2 = 0;
+        const ringLngLat: [number, number][] = rawRing.map((c) => [Number(c[0]), Number(c[1])]);
+        for (let i = 0; i < ringLngLat.length - 1; i++) {
+          const x0 = (ringLngLat[i][0] - lng) * mLng;
+          const y0 = (ringLngLat[i][1] - lat) * mLat;
+          const x1 = (ringLngLat[i + 1][0] - lng) * mLng;
+          const y1 = (ringLngLat[i + 1][1] - lat) * mLat;
+          area2 += x0 * y1 - x1 * y0;
+        }
+        const areaSqm = Math.max(20, Math.round(Math.abs(area2) * 0.5));
+
+        const picked: PickedMapParcel = {
+          pnu,
+          jibun,
+          jimok,
+          areaSqm,
+          jiga: !isNaN(jigaRaw) && jigaRaw > 0 ? Math.round(jigaRaw) : undefined,
+          ringLngLat,
+        };
+
+        setPickedMapParcels((prev) => {
+          if (!appendMerge) return [picked];
+          const exists = prev.some((p) => p.pnu === pnu);
+          if (exists) return prev.filter((p) => p.pnu !== pnu);
+          return [...prev, picked];
+        });
+      } catch {
+        // Ignore if point has no parcel
+      }
+    },
+    [vworldApiKey]
+  );
+
+  // Sync highlighted red dashed parcel polygons + live freehand draft polygon onto OpenLayers VectorLayer
+  useEffect(() => {
+    const vSrc = parcelVectorSourceRef.current;
+    if (!vSrc) return;
+    vSrc.clear();
+    pickedMapParcels.forEach((p) => {
+      const ring3857 = p.ringLngLat.map(([lon, la]) => fromLonLat([lon, la]));
+      const f = new Feature({
+        geometry: new Polygon([ring3857]),
+      });
+      vSrc.addFeature(f);
+    });
+
+    if (draftPolyPts.length > 0) {
+      const pts3857 = draftPolyPts.map(([lon, la]) => fromLonLat([lon, la]));
+      if (pts3857.length >= 3) {
+        vSrc.addFeature(
+          new Feature({
+            geometry: new Polygon([[...pts3857, pts3857[0]]]),
+          })
+        );
+      } else if (pts3857.length === 2) {
+        vSrc.addFeature(new Feature({ geometry: new LineString(pts3857) }));
+      }
+      pts3857.forEach((c3857) => {
+        const vf = new Feature({ geometry: new Point(c3857) });
+        vf.setStyle(
+          new Style({
+            image: new CircleStyle({
+              radius: 5,
+              fill: new Fill({ color: '#dc2626' }),
+              stroke: new Stroke({ color: '#ffffff', width: 2 }),
+            }),
+          })
+        );
+        vSrc.addFeature(vf);
+      });
+    }
+  }, [pickedMapParcels, draftPolyPts]);
+
   useEffect(() => {
     if (!isOpen || !mapTargetRef.current) return;
 
@@ -201,6 +355,21 @@ export const MapModal: React.FC<MapModalProps> = ({
       zIndex: 2,
     });
 
+    const parcelSource = new VectorSource();
+    parcelVectorSourceRef.current = parcelSource;
+    const parcelVectorLayer = new VectorLayer({
+      source: parcelSource,
+      zIndex: 10,
+      style: new Style({
+        fill: new Fill({ color: 'rgba(239, 68, 68, 0.28)' }),
+        stroke: new Stroke({
+          color: '#dc2626',
+          width: 3,
+          lineDash: [7, 4],
+        }),
+      }),
+    });
+
     const view = new View({
       center: fromLonLat([coords.lng, coords.lat]),
       zoom: zoomLevel,
@@ -210,27 +379,39 @@ export const MapModal: React.FC<MapModalProps> = ({
 
     const map = new Map({
       target: mapTargetRef.current,
-      layers: [baseLayer, cadastralLayer],
+      layers: [baseLayer, cadastralLayer, parcelVectorLayer],
       view,
       controls: [],
     });
 
     const resizeTimer = window.setTimeout(() => {
       map.updateSize();
+      fetchParcelAtLngLat(coords.lng, coords.lat, false);
     }, 60);
 
-    // Click anywhere on the map to designate that exact parcel/point as the target site
+    // Click anywhere on the map: either add freehand vertex OR designate VWorld parcel (Shift+Click to merge!)
     map.on('singleclick', (evt) => {
       const [clickedLng, clickedLat] = toLonLat(evt.coordinate);
-      const roundedLat = +clickedLat.toFixed(5);
-      const roundedLng = +clickedLng.toFixed(5);
-      setCoords({ lat: roundedLat, lng: roundedLng });
-      skipReverseGeocodeUntilRef.current = Date.now() + 500;
-      reverseGeocodeCoordinate(roundedLat, roundedLng);
-      map.getView().animate({
-        center: evt.coordinate,
-        duration: 260,
-      });
+      const roundedLat = +clickedLat.toFixed(6);
+      const roundedLng = +clickedLng.toFixed(6);
+
+      if (isDrawingPolyRef.current) {
+        setDraftPolyPts((prev) => [...prev, [roundedLng, roundedLat]]);
+        return;
+      }
+
+      const isShift = Boolean((evt.originalEvent as MouseEvent | undefined)?.shiftKey);
+      fetchParcelAtLngLat(roundedLng, roundedLat, isShift);
+
+      if (!isShift) {
+        setCoords({ lat: roundedLat, lng: roundedLng });
+        skipReverseGeocodeUntilRef.current = Date.now() + 500;
+        reverseGeocodeCoordinate(roundedLat, roundedLng);
+        map.getView().animate({
+          center: evt.coordinate,
+          duration: 260,
+        });
+      }
     });
 
     map.on('moveend', () => {
@@ -282,11 +463,79 @@ export const MapModal: React.FC<MapModalProps> = ({
     cadastralWmsLayerRef.current.setOpacity(cadastralOpacity);
   }, [showCadastralOverlay, cadastralOpacity]);
 
+  const handleFinishCustomPolygon = () => {
+    if (draftPolyPts.length < 3) {
+      setIsDrawingCustomPoly(false);
+      setDraftPolyPts([]);
+      return;
+    }
+    const cLng = +(
+      draftPolyPts.reduce((s, p) => s + p[0], 0) / draftPolyPts.length
+    ).toFixed(6);
+    const cLat = +(
+      draftPolyPts.reduce((s, p) => s + p[1], 0) / draftPolyPts.length
+    ).toFixed(6);
+
+    const mLat = 111132.92;
+    const mLng = 111412.84 * Math.cos((cLat * Math.PI) / 180);
+    let area2 = 0;
+    for (let i = 0; i < draftPolyPts.length; i++) {
+      const j = (i + 1) % draftPolyPts.length;
+      const x1 = (draftPolyPts[i][0] - cLng) * mLng;
+      const y1 = (draftPolyPts[i][1] - cLat) * mLat;
+      const x2 = (draftPolyPts[j][0] - cLng) * mLng;
+      const y2 = (draftPolyPts[j][1] - cLat) * mLat;
+      area2 += x1 * y2 - x2 * y1;
+    }
+    const areaSqm = Math.max(25, Math.round(Math.abs(area2) * 0.5));
+    const closedRing: [number, number][] = [...draftPolyPts, draftPolyPts[0]];
+
+    setPickedMapParcels([
+      {
+        pnu: `CUSTOM_${Date.now()}`,
+        jibun: '자유작도 대지경계',
+        jimok: '대',
+        areaSqm,
+        ringLngLat: closedRing,
+      },
+    ]);
+    setCoords({ lat: cLat, lng: cLng });
+    reverseGeocodeCoordinate(cLat, cLng);
+    setIsDrawingCustomPoly(false);
+    setDraftPolyPts([]);
+    olMapRef.current?.getView().animate({
+      center: fromLonLat([cLng, cLat]),
+      duration: 280,
+    });
+  };
+
+  const handleMoveToCurrentGps = () => {
+    if (!navigator.geolocation) {
+      setSearchNotice('브라우저에서 위치 정보(GPS)를 지원하지 않습니다.');
+      return;
+    }
+    setSearchNotice('현재 GPS 위치를 확인하는 중...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const la = +pos.coords.latitude.toFixed(5);
+        const lo = +pos.coords.longitude.toFixed(5);
+        setSearchNotice(null);
+        flyToLocation(la, lo, '내 현재 위치 대지', 18);
+        reverseGeocodeCoordinate(la, lo);
+      },
+      () => {
+        setSearchNotice('위치 권한이 거부되었거나 GPS를 확인할 수 없습니다.');
+      },
+      { enableHighAccuracy: true, timeout: 7000 }
+    );
+  };
+
   const flyToLocation = useCallback(
     (lat: number, lng: number, addressText: string, targetZoom = 18) => {
       skipReverseGeocodeUntilRef.current = Date.now() + 800;
       setSelectedAddress(addressText);
       setCoords({ lat, lng });
+      fetchParcelAtLngLat(lng, lat, false);
 
       const map = olMapRef.current;
       if (map) {
@@ -430,13 +679,58 @@ export const MapModal: React.FC<MapModalProps> = ({
       }
 
       // Pre-fetch real GIS building footprints, road network, zoning, and transit for the exact mapBbox!
-      await fetchRealSiteGisData(
+      const ds = await fetchRealSiteGisData(
         coords.lat,
         coords.lng,
         250,
         vworldApiKey,
         mapBbox
       );
+
+      // Register exact picked/merged cadastral parcels from MapModal so ALL tabs share the exact polygon(s)!
+      if (pickedMapParcels.length > 0 && mapBbox) {
+        const convertedParcels: RealGisParcel[] = pickedMapParcels.map((mp, idx) => {
+          const canvasPts = mp.ringLngLat
+            .slice(0, -1)
+            .map(([lon, la]) => latLngToCanvasOffset(la, lon, ds.bbox));
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          canvasPts.forEach((p) => {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          });
+          const cx = +((minX + maxX) / 2).toFixed(1);
+          const cy = +((minY + maxY) / 2).toFixed(1);
+          const matchedFromDs = ds.parcels.find((dp) => dp.pnu === mp.pnu);
+          return (
+            matchedFromDs || {
+              id: `map-picked-${idx}-${mp.pnu}`,
+              pnu: mp.pnu,
+              x: cx,
+              y: cy,
+              points: canvasPts.map((p) => ({
+                x: +(p.x - cx).toFixed(1),
+                y: +(p.y - cy).toFixed(1),
+              })),
+              jibun: mp.jibun,
+              jimok: mp.jimok,
+              jimokName: mp.jimok,
+              areaSqm: mp.areaSqm,
+              officialPricePerSqm: mp.jiga,
+            }
+          );
+        });
+        setCustomTargetParcelsForCoord(coords.lat, coords.lng, convertedParcels);
+      } else {
+        setCustomTargetParcelsForCoord(coords.lat, coords.lng, []);
+      }
+
+      // Temporarily hide the red selection vector layer while capturing clean background satellite/map raster!
+      if (parcelVectorSourceRef.current) {
+        parcelVectorSourceRef.current.clear();
+        map.renderSync();
+      }
 
       // Composite OpenLayers layers onto a full viewW x viewH staging canvas
       const stageCanvas = document.createElement('canvas');
@@ -541,6 +835,7 @@ export const MapModal: React.FC<MapModalProps> = ({
     showCadastralOverlay,
     autoGenerateDiagram,
     vworldApiKey,
+    pickedMapParcels,
     onApplySiteMap,
     onClose,
   ]);
@@ -579,11 +874,21 @@ export const MapModal: React.FC<MapModalProps> = ({
           {/* Left Column: Address Search & Cadastral Controls */}
           <div className="col-span-4 border-r border-neutral-950 p-5 flex flex-col justify-between bg-white overflow-y-auto">
             <div className="space-y-4">
-              {/* VWorld Address Search Form */}
+              {/* VWorld Address Search Form + Current GPS Button */}
               <form onSubmit={handleSearchAddress}>
-                <label className="block font-mono text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
-                  01 // SEARCH PARCEL OR ROAD ADDRESS
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block font-mono text-[10px] font-bold text-neutral-500 uppercase tracking-wider">
+                    01 // SEARCH PARCEL OR ROAD ADDRESS
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleMoveToCurrentGps}
+                    className="px-2 py-0.5 bg-neutral-100 hover:bg-neutral-950 hover:text-white border border-neutral-950 text-[10px] font-black transition-colors"
+                    title="현재 내 위치(GPS)로 지도를 이동합니다"
+                  >
+                    📍 내 위치 이동
+                  </button>
+                </div>
                 <div className="flex border border-neutral-950">
                   <div className="relative flex-1">
                     <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -658,8 +963,8 @@ export const MapModal: React.FC<MapModalProps> = ({
                 )}
               </div>
 
-              {/* Selected Site Coordinates Summary */}
-              <div className="p-3.5 bg-white border border-neutral-950 space-y-1">
+              {/* Selected Site Coordinates & Live Picked Parcel Summary */}
+              <div className="p-3.5 bg-white border border-neutral-950 space-y-1.5">
                 <div className="flex items-center justify-between font-mono text-[10px] text-neutral-500 font-bold">
                   <span>DESIGNATED TARGET SITE</span>
                   <span>ZOOM LV.{zoomLevel}</span>
@@ -669,6 +974,83 @@ export const MapModal: React.FC<MapModalProps> = ({
                 </div>
                 <div className="font-mono text-[11px] text-neutral-600">
                   {coords.lat.toFixed(5)}°N, {coords.lng.toFixed(5)}°E
+                </div>
+                {pickedMapParcels.length > 0 && (
+                  <div className="pt-1.5 border-t border-neutral-200 flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-red-600">
+                      선택 필지 {pickedMapParcels.length}개 · 약{' '}
+                      {pickedMapParcels
+                        .reduce((s, p) => s + p.areaSqm, 0)
+                        .toLocaleString()}
+                      ㎡
+                    </span>
+                    {pickedMapParcels.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setPickedMapParcels((prev) => prev.slice(0, 1))}
+                        className="text-[10px] underline text-neutral-500 hover:text-neutral-950"
+                      >
+                        합필 해제
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="text-[10px] text-neutral-500">
+                  💡 지도를 클릭하면 실제 필지 경계가 잡히며, <b>Shift+클릭</b>으로 인접 필지를 합필할 수 있습니다.
+                </div>
+
+                {/* Direct Custom Polygon Site Drawing Controls */}
+                <div className="pt-2 border-t border-neutral-200 space-y-1.5">
+                  {!isDrawingCustomPoly ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftPolyPts([]);
+                        setIsDrawingCustomPoly(true);
+                      }}
+                      className="w-full py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-black transition-colors"
+                      title="지적도 필지와 무관한 마스터플랜·블록·캠퍼스 대지 경계를 지도 위에 직접 꼭짓점을 찍어 그립니다"
+                    >
+                      ✏ 자유 다각형 대지 직접 작도 (마스터플랜·블록)
+                    </button>
+                  ) : (
+                    <div className="p-2 bg-neutral-950 text-white space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="text-amber-300">
+                          ✏ 지도 위 꼭짓점 클릭 중 ({draftPolyPts.length}점)
+                        </span>
+                        {draftPolyPts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDraftPolyPts((p) => p.slice(0, -1))}
+                            className="text-[10px] underline text-neutral-300"
+                          >
+                            마지막 점 취소
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={draftPolyPts.length < 3}
+                          onClick={handleFinishCustomPolygon}
+                          className="flex-1 py-1.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-neutral-950 font-black text-xs"
+                        >
+                          ✓ 다각형 완료 ({draftPolyPts.length}/3점↑)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsDrawingCustomPoly(false);
+                            setDraftPolyPts([]);
+                          }}
+                          className="px-2.5 py-1.5 bg-neutral-800 text-white text-xs font-bold"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -826,14 +1208,16 @@ export const MapModal: React.FC<MapModalProps> = ({
             <div className="flex-1 relative overflow-hidden">
               <div ref={mapTargetRef} className="w-full h-full bg-neutral-200" />
 
-              {/* Stark Target Site Reticle Overlay */}
-              <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-10">
-                <div className="w-64 h-44 border-2 border-dashed border-red-600 bg-red-600/10 flex flex-col items-center justify-center">
-                  <div className="px-3 py-1 bg-neutral-950 text-white font-mono text-[10px] font-bold uppercase tracking-wider">
-                    TARGET SITE BOUNDARY
+              {/* Subtle Center Crosshair (only shown when no real parcel polygon is highlighted yet) */}
+              {pickedMapParcels.length === 0 && (
+                <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-10">
+                  <div className="w-56 h-40 border-2 border-dashed border-red-600 bg-red-600/10 flex flex-col items-center justify-center">
+                    <div className="px-3 py-1 bg-neutral-950 text-white font-mono text-[10px] font-bold uppercase tracking-wider">
+                      TARGET SITE BOUNDARY
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Modal Footer */}

@@ -888,6 +888,28 @@ export function populatePureVectorPlateOnCanvas(
     return dObj;
   };
 
+  // Base plate disc for Void-Ground & Nolli-Map so white public spaces/streets contrast cleanly!
+  if (plateId === 'void-ground' || plateId === 'nolli-map') {
+    const baseDisc = new fabric.Circle({
+      left: cx,
+      top: cy,
+      radius: 340,
+      fill: plateId === 'void-ground' ? '#0a0a0a' : '#e7e5e4',
+      stroke: 'transparent',
+      strokeWidth: 0,
+      originX: 'center',
+      originY: 'center',
+    });
+    canvas.add(
+      styleVectorHandle(
+        baseDisc,
+        `${plateId}-base-disc`,
+        plateId === 'void-ground' ? '보이드 반전 배경 원판' : '놀리맵 도시 바탕면',
+        '03_ZONING_GREEN_TOPO'
+      )
+    );
+  }
+
   // =========================================================================
   // LAYER 03: ZONING / GREEN / TOPOGRAPHY / SHADOW VECTORS
   // =========================================================================
@@ -981,48 +1003,219 @@ export function populatePureVectorPlateOnCanvas(
     });
   }
 
-  if (plateId === 'topography-slope') {
-    for (let i = 1; i <= 8; i++) {
-      const r = i * 44;
-      const isMajor = i % 2 === 0;
-      const contourPath = new fabric.Path(
-        `M ${cx - 260} ${cy - 220 + r} Q ${cx - 40} ${cy - 160 + r} ${
-          cx + 260
-        } ${cy - 250 + r}`,
-        {
-          fill: 'transparent',
-          stroke: isMajor ? '#0a0a0a' : '#78716c',
-          strokeWidth: isMajor ? 2 : 1,
-          strokeDashArray: isMajor ? undefined : [4, 4],
+  const demOk = gis.elevation?.isRealNgiiDem && gis.elevation.cells.length > 0;
+  if ((plateId === 'topography-slope' || plateId === 'terrain-slope') && demOk) {
+    const el = gis.elevation;
+    if (plateId === 'terrain-slope') {
+      const cw = 660 / el.cols;
+      const chh = 660 / el.rows;
+      el.cells.forEach((c, idx) => {
+        if (Math.hypot(c.x, c.y) > 335) return;
+        const d = c.slopeDeg;
+        const fill =
+          d < 2
+            ? '#f0fdf4'
+            : d < 5
+            ? '#bbf7d0'
+            : d < 10
+            ? '#fde047'
+            : d < 15
+            ? '#fb923c'
+            : '#dc2626';
+        const cellRect = new fabric.Rect({
+          left: cx + c.x,
+          top: cy + c.y,
+          width: cw + 0.6,
+          height: chh + 0.6,
+          fill,
+          stroke: 'transparent',
+          strokeWidth: 0,
+          originX: 'center',
+          originY: 'center',
+        });
+        canvas.add(
+          styleVectorHandle(
+            cellRect,
+            `${plateId}-slope-cell-${idx}`,
+            `경사도 격자: ${c.slopeDeg}° (표고 ${c.elevMeters}m)`,
+            '03_ZONING_GREEN_TOPO'
+          )
+        );
+      });
+    }
+
+    // Real Marching-Squares DEM Contours as selectable Fabric Paths
+    const iv = niceContourInterval(el.elevDiffM);
+    const grid: number[][] = [];
+    el.cells.forEach((c) => {
+      (grid[c.gy] ||= [])[c.gx] = c.elevMeters;
+    });
+    const stepX = 660 / el.cols;
+    const stepY = 660 / el.rows;
+    const gxToPx = (gx: number) => cx - 330 + (gx + 0.5) * stepX;
+    const gyToPy = (gy: number) => cy - 330 + (gy + 0.5) * stepY;
+    const startLv = Math.ceil(el.minElevM / iv) * iv;
+
+    let cIdx = 0;
+    for (let lv = startLv; lv <= el.maxElevM; lv += iv) {
+      const isMajor = Math.round(lv / iv) % 5 === 0;
+      const cmds: string[] = [];
+      for (let gy = 0; gy < el.rows - 1; gy++) {
+        for (let gx = 0; gx < el.cols - 1; gx++) {
+          const v = [
+            grid[gy][gx],
+            grid[gy][gx + 1],
+            grid[gy + 1][gx + 1],
+            grid[gy + 1][gx],
+          ];
+          const p = [
+            [gxToPx(gx), gyToPy(gy)],
+            [gxToPx(gx + 1), gyToPy(gy)],
+            [gxToPx(gx + 1), gyToPy(gy + 1)],
+            [gxToPx(gx), gyToPy(gy + 1)],
+          ];
+          const pts: number[][] = [];
+          for (let k = 0; k < 4; k++) {
+            const a = v[k];
+            const b = v[(k + 1) % 4];
+            if ((a < lv) !== (b < lv)) {
+              const t = (lv - a) / (b - a);
+              const A = p[k];
+              const B = p[(k + 1) % 4];
+              pts.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
+            }
+          }
+          for (let k = 0; k + 1 < pts.length; k += 2) {
+            if (
+              Math.hypot(pts[k][0] - cx, pts[k][1] - cy) <= 336 ||
+              Math.hypot(pts[k + 1][0] - cx, pts[k + 1][1] - cy) <= 336
+            ) {
+              cmds.push(
+                `M ${pts[k][0].toFixed(1)} ${pts[k][1].toFixed(1)} L ${pts[
+                  k + 1
+                ][0].toFixed(1)} ${pts[k + 1][1].toFixed(1)}`
+              );
+            }
+          }
         }
-      );
-      canvas.add(
-        styleVectorHandle(
-          contourPath,
-          `${plateId}-contour-${i}`,
-          `등고선 벡터 EL+${10 + i * 2}m`,
-          '03_ZONING_GREEN_TOPO'
-        )
-      );
+      }
+      if (cmds.length > 0) {
+        const contourPath = new fabric.Path(cmds.join(' '), {
+          fill: 'transparent',
+          stroke: isMajor ? '#1c1917' : '#78716c',
+          strokeWidth: isMajor ? 1.8 : 0.9,
+        });
+        canvas.add(
+          styleVectorHandle(
+            contourPath,
+            `${plateId}-contour-${++cIdx}`,
+            `실측 등고선 EL+${lv.toFixed(1)}m`,
+            '03_ZONING_GREEN_TOPO'
+          )
+        );
+      }
     }
   }
 
+  // Building Density Grid (`building-density`)
+  if (plateId === 'building-density') {
+    const ppm = gis.pxPerMeter || 1;
+    const cell = 40 * ppm;
+    const bins = new Map<string, number>();
+    buildings.forEach((b) => {
+      const a = b.footprintAreaSqm || 0;
+      if (!a) return;
+      const key = Math.floor(b.x / cell) + ',' + Math.floor(b.y / cell);
+      bins.set(key, (bins.get(key) || 0) + a);
+    });
+    let dIdx = 0;
+    bins.forEach((sum, key) => {
+      const [i, j] = key.split(',').map(Number);
+      const cellCx = (i + 0.5) * cell;
+      const cellCy = (j + 0.5) * cell;
+      if (Math.hypot(cellCx, cellCy) > 335) return;
+      const r = sum / 1600;
+      const fill =
+        r >= 0.45
+          ? 'rgba(185,28,28,0.72)'
+          : r >= 0.3
+          ? 'rgba(249,115,22,0.68)'
+          : r >= 0.15
+          ? 'rgba(252,211,77,0.68)'
+          : 'rgba(254,243,199,0.75)';
+      const rect = new fabric.Rect({
+        left: cx + cellCx,
+        top: cy + cellCy,
+        width: cell,
+        height: cell,
+        fill,
+        stroke: 'rgba(120,113,108,0.28)',
+        strokeWidth: 0.6,
+        originX: 'center',
+        originY: 'center',
+      });
+      canvas.add(
+        styleVectorHandle(
+          rect,
+          `${plateId}-density-${++dIdx}`,
+          `건물밀도 격자: 건축면적 합 ${Math.round(sum)}㎡ (${Math.round(r * 100)}%)`,
+          '03_ZONING_GREEN_TOPO'
+        )
+      );
+    });
+  }
+
   // =========================================================================
-  // LAYER 04: REAL ROAD NETWORK & CADASTRAL PARCELS
+  // LAYER 04: REAL ROAD NETWORK & CADASTRAL PARCELS (ALL PARCEL PLATES!)
   // =========================================================================
   if (
-    (plateId === 'cadastral-parcel' || plateId === 'land-zoning') &&
+    (plateId === 'cadastral-parcel' ||
+      plateId === 'land-zoning' ||
+      plateId === 'land-price' ||
+      plateId === 'land-use-status' ||
+      plateId === 'road-frontage' ||
+      plateId === 'parcel-shape') &&
     gis.parcels.length > 0
   ) {
+    const LP_COLS = ['#eff6ff', '#bfdbfe', '#60a5fa', '#2563eb', '#1e3a8a'];
+    const priceVals =
+      plateId === 'land-price'
+        ? gis.parcels
+            .map((q) => q.officialPricePerSqm || 0)
+            .filter((v) => v > 0)
+            .sort((a, b) => a - b)
+        : [];
+    const priceBrk =
+      priceVals.length > 0
+        ? [0.2, 0.4, 0.6, 0.8].map(
+            (f) =>
+              priceVals[
+                Math.min(priceVals.length - 1, Math.floor(priceVals.length * f))
+              ]
+          )
+        : [];
+
     gis.parcels.forEach((parcel, idx) => {
       if (Math.hypot(parcel.x, parcel.y) > 335) return;
+      const isRoadParcel =
+        /도|천|구|제/.test(parcel.jimok || '') && !/대/.test(parcel.jimok || '');
+      if (
+        isRoadParcel &&
+        (plateId === 'land-use-status' ||
+          plateId === 'road-frontage' ||
+          plateId === 'parcel-shape')
+      ) {
+        return;
+      }
+
       let fill =
         parcel.areaSqm >= 1000
-          ? 'rgba(38, 38, 38, 0.28)'
+          ? 'rgba(38, 38, 38, 0.45)'
           : parcel.areaSqm >= 330
-          ? 'rgba(115, 115, 115, 0.22)'
-          : 'rgba(212, 212, 212, 0.25)';
+          ? 'rgba(115, 115, 115, 0.34)'
+          : 'rgba(212, 212, 212, 0.42)';
       let stroke = '#404040';
+      let strokeWidth = 0.9;
 
       if (plateId === 'land-zoning') {
         if (gis.zoningPolygons.length > 0) {
@@ -1036,6 +1229,21 @@ export function populatePureVectorPlateOnCanvas(
               ? 'rgba(168, 85, 247, 0.32)'
               : 'rgba(250, 204, 21, 0.32)';
         }
+      } else if (plateId === 'land-price') {
+        const v = parcel.officialPricePerSqm || 0;
+        const cls = priceBrk.filter((b) => v >= b).length;
+        fill = v > 0 && priceVals.length > 0 ? LP_COLS[cls] : '#ececec';
+        stroke = 'rgba(30, 58, 138, 0.45)';
+      } else if (
+        plateId === 'land-use-status' ||
+        plateId === 'road-frontage' ||
+        plateId === 'parcel-shape'
+      ) {
+        fill = parcelAttrColor(plateId, parcel) || '#e7e5e4';
+        const isCorner =
+          plateId === 'road-frontage' && /각/.test(parcel.roadSide || '');
+        stroke = isCorner ? '#0a0a0a' : 'rgba(41, 37, 36, 0.55)';
+        strokeWidth = isCorner ? 2.2 : 0.7;
       }
 
       const parcelPoly = new fabric.Polygon(
@@ -1045,7 +1253,7 @@ export function populatePureVectorPlateOnCanvas(
           top: cy + parcel.y,
           fill,
           stroke,
-          strokeWidth: 0.9,
+          strokeWidth,
           originX: 'center',
           originY: 'center',
         }
@@ -1056,7 +1264,11 @@ export function populatePureVectorPlateOnCanvas(
           `${plateId}-parcel-${idx}`,
           `필지 폴리곤: ${parcel.jibun || `#${idx + 1}`}${
             parcel.zoningName ? ` (${parcel.zoningName})` : ''
-          } · ${parcel.areaSqm.toLocaleString()}㎡`,
+          } · ${parcel.areaSqm.toLocaleString()}㎡${
+            parcel.officialPricePerSqm
+              ? ` · ${(parcel.officialPricePerSqm / 10000).toFixed(0)}만원/㎡`
+              : ''
+          }`,
           '04_ROAD_AND_PARCEL'
         )
       );
@@ -1146,19 +1358,32 @@ export function populatePureVectorPlateOnCanvas(
   });
 
   // =========================================================================
-  // LAYER 03 (CONTINUED): SOLAR SHADOW POLYGONS (UNDER BUILDINGS)
+  // LAYER 03 (CONTINUED): REAL NOAA SOLAR SHADOW POLYGONS (UNDER BUILDINGS)
   // =========================================================================
   if (plateId === 'sun-shadow' || plateId === 'oma-axon-mass') {
+    const ppm = gis.pxPerMeter || 1;
+    const noonSun = sunPosition(lat, lng, WINTER_SOLSTICE_DOY, 12);
     buildings.forEach((b, idx) => {
       if (Math.hypot(b.x, b.y) > 335) return;
-      const sh = Math.min(28, b.floors * 2.4);
+      const h = b.heightEstimated
+        ? 0
+        : b.heightMeters > 0
+        ? b.heightMeters
+        : b.floorsEstimated
+        ? 0
+        : b.floors * 3.3;
+      if (!h) return;
+      const off = shadowOffsetMeters(h, noonSun);
+      if (!off) return;
+      const dx = Math.max(-220, Math.min(220, off.dx * ppm));
+      const dy = Math.max(-220, Math.min(220, off.dy * ppm));
       if (b.points && b.points.length >= 3) {
         const shadowPoly = new fabric.Polygon(
           b.points.map((p) => ({ x: p.x, y: p.y })),
           {
-            left: cx + b.x + sh * 0.45,
-            top: cy + b.y - sh * 0.65,
-            fill: 'rgba(10, 10, 10, 0.16)',
+            left: cx + b.x + dx,
+            top: cy + b.y + dy,
+            fill: 'rgba(15, 23, 42, 0.22)',
             stroke: 'transparent',
             strokeWidth: 0,
             originX: 'center',
@@ -1169,7 +1394,7 @@ export function populatePureVectorPlateOnCanvas(
           styleVectorHandle(
             shadowPoly,
             `${plateId}-shadow-${idx}`,
-            `일영 그림자 벡터 #${idx + 1} (${b.floors}F)`,
+            `동지 정오 실측 그림자 벡터 #${idx + 1} (${h.toFixed(1)}m)`,
             '03_ZONING_GREEN_TOPO'
           )
         );
@@ -1490,6 +1715,41 @@ export function populatePureVectorPlateOnCanvas(
       pin.vectorLayer = '02_PLATE_DIAGRAMS';
       pin.plateId = plateId;
       canvas.add(pin);
+    });
+  }
+
+  if (plateId === 'amenity-poi') {
+    const POI_COL: Record<string, string> = {
+      food: '#f97316',
+      cafe: '#f97316',
+      retail: '#eab308',
+      life: '#eab308',
+      medical: '#dc2626',
+      edu: '#16a34a',
+      finance: '#2563eb',
+      transit: '#0a0a0a',
+    };
+    (gis.poiNodes || []).slice(0, 80).forEach((n, idx) => {
+      if (Math.hypot(n.x, n.y) > 330) return;
+      const col = POI_COL[n.category] || '#7c3aed';
+      const dot = new fabric.Circle({
+        left: cx + n.x,
+        top: cy + n.y,
+        radius: 7.5,
+        fill: col,
+        stroke: '#ffffff',
+        strokeWidth: 1.5,
+        originX: 'center',
+        originY: 'center',
+      });
+      canvas.add(
+        styleVectorHandle(
+          dot,
+          `${plateId}-poi-${idx}`,
+          `${n.categoryLabelKo}: ${n.name} (${n.distMeters}m)`,
+          '02_PLATE_DIAGRAMS'
+        )
+      );
     });
   }
 

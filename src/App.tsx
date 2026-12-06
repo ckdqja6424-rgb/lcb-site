@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState, useCallback } from 'react';
 import { fabric } from 'fabric';
 import {
   BackgroundSettings,
@@ -35,13 +35,55 @@ import {
   populatePureVectorPlateOnCanvas,
   ungroupSelectedFabricObject,
 } from './utils/sitediaPlates';
-import { fetchRealSiteGisData } from './utils/realGisFetcher';
+import {
+  fetchRealSiteGisData,
+  subscribeCustomTargetParcels,
+} from './utils/realGisFetcher';
+import { stitchSatelliteUnderlayDataUrl } from './utils/vworldUnderlayStitcher';
 import { TopBar } from './components/TopBar';
 import { LeftToolbar } from './components/LeftToolbar';
 import { RightInspector } from './components/RightInspector';
-import { MapModal } from './components/MapModal';
 import { SiteDiaPlateGrid } from './components/SiteDiaPlateGrid';
-import { ArchiMapStudio } from './components/ArchiMapStudio';
+
+const MapModal = lazy(() =>
+  import('./components/MapModal').then((m) => ({ default: m.MapModal }))
+);
+const ArchiMapStudio = lazy(() =>
+  import('./components/ArchiMapStudio').then((m) => ({
+    default: m.ArchiMapStudio,
+  }))
+);
+
+function parseInitialUrlState() {
+  const defaults = {
+    lat: 37.5446,
+    lng: 127.056,
+    radius: 250 as 250 | 500 | 1000,
+    addr: '서울특별시 성동구 성수동2가 315-71',
+    view: 'plate-deck' as 'plate-deck' | 'editor' | 'archimap',
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    const lat = parseFloat(sp.get('lat') || '');
+    const lng = parseFloat(sp.get('lng') || '');
+    const rRaw = parseInt(sp.get('r') || '', 10);
+    const addr = sp.get('addr')?.trim();
+    const viewRaw = sp.get('view');
+    return {
+      lat: Number.isFinite(lat) && lat >= 32 && lat <= 39.5 ? lat : defaults.lat,
+      lng: Number.isFinite(lng) && lng >= 124 && lng <= 132 ? lng : defaults.lng,
+      radius: (rRaw === 500 || rRaw === 1000 ? rRaw : 250) as 250 | 500 | 1000,
+      addr: addr || defaults.addr,
+      view:
+        viewRaw === 'editor' || viewRaw === 'archimap' || viewRaw === 'plate-deck'
+          ? viewRaw
+          : defaults.view,
+    };
+  } catch {
+    return defaults;
+  }
+}
 
 const CANVAS_WIDTH = 1120;
 const CANVAS_HEIGHT = 768;
@@ -65,9 +107,11 @@ export const App: React.FC = () => {
   const bgImageRef = useRef<fabric.Image | null>(null);
   const gridGroupRef = useRef<fabric.Group | null>(null);
 
+  const initUrl = useRef(parseInitialUrlState()).current;
+
   const [workspaceView, setWorkspaceView] = useState<
     'plate-deck' | 'editor' | 'archimap'
-  >('plate-deck');
+  >(initUrl.view);
   const [activePlateId, setActivePlateId] =
     useState<SiteDiaPlateId>('oma-axon-mass');
   const activePlateIdRef = useRef<SiteDiaPlateId>('oma-axon-mass');
@@ -83,12 +127,17 @@ export const App: React.FC = () => {
   >(undefined);
 
   const [projectName, setProjectName] = useState<string>(
-    'SEONGSU URBAN ANALYSIS // 315-71'
+    'LCB SITE // ARCHITECTURAL ANALYSIS'
   );
   const [siteCoords, setSiteCoords] = useState<{ lat: number; lng: number }>({
-    lat: 37.5446,
-    lng: 127.056,
+    lat: initUrl.lat,
+    lng: initUrl.lng,
   });
+  const [globalRadiusMeters, setGlobalRadiusMeters] = useState<250 | 500 | 1000>(
+    initUrl.radius
+  );
+  const globalRadiusRef = useRef<250 | 500 | 1000>(250);
+  globalRadiusRef.current = globalRadiusMeters;
 
   const [activeTheme, setActiveTheme] =
     useState<DiagramThemeId>('arch-monochrome');
@@ -147,7 +196,7 @@ export const App: React.FC = () => {
   const [bgSettings, setBgSettings] = useState<BackgroundSettings>({
     hasImage: false,
     fileName: 'vworld-underlay.png',
-    addressLabel: '서울특별시 성동구 성수동2가 315-71',
+    addressLabel: initUrl.addr,
     opacity: 0.45,
     grayscale: true,
     invert: false,
@@ -405,7 +454,7 @@ export const App: React.FC = () => {
         address: addr,
         lat,
         lng,
-        radiusMeters: 250,
+        radiusMeters: globalRadiusRef.current,
         keepBackgroundMap: keepMap,
       });
 
@@ -624,24 +673,24 @@ export const App: React.FC = () => {
     // Populate initial pure selectable vector plate
     populatePureVectorPlateOnCanvas(canvas, {
       plateId: 'oma-axon-mass',
-      address: '서울특별시 성동구 성수동2가 315-71',
-      lat: 37.5446,
-      lng: 127.056,
-      radiusMeters: 250,
+      address: initUrl.addr,
+      lat: initUrl.lat,
+      lng: initUrl.lng,
+      radiusMeters: initUrl.radius,
       keepBackgroundMap: false,
     });
     saveHistorySnapshotRef.current();
 
     // Fetch real OSM + VWorld GIS vectors for initial site and refresh cleanly
-    fetchRealSiteGisData(37.5446, 127.056, 250).then((gis) => {
+    fetchRealSiteGisData(initUrl.lat, initUrl.lng, initUrl.radius).then((gis) => {
       if (gis.isRealGisData && fabricRef.current) {
         perPlateCanvasStateRef.current = {};
         populatePureVectorPlateOnCanvas(fabricRef.current, {
           plateId: activePlateIdRef.current,
-          address: '서울특별시 성동구 성수동2가 315-71',
-          lat: 37.5446,
-          lng: 127.056,
-          radiusMeters: 250,
+          address: initUrl.addr,
+          lat: initUrl.lat,
+          lng: initUrl.lng,
+          radiusMeters: initUrl.radius,
           keepBackgroundMap: false,
         });
         saveHistorySnapshotRef.current();
@@ -937,7 +986,8 @@ export const App: React.FC = () => {
         | 'polygon-green'
         | 'circle-zone'
         | 'landmark-pin'
-        | 'text-label',
+        | 'text-label'
+        | 'scale-bar',
       customText?: string
     ) => {
       const canvas = fabricRef.current;
@@ -1092,6 +1142,62 @@ export const App: React.FC = () => {
           obj.set({ left: centerX, top: centerY });
           targetLayer = '06_FRAME_AND_LABELS';
           break;
+        case 'scale-bar': {
+          const barPx = Math.round((100 / globalRadiusRef.current) * 315);
+          const halfPx = Math.round(barPx / 2);
+          const b1 = new fabric.Rect({
+            left: 0,
+            top: 12,
+            width: halfPx,
+            height: 6,
+            fill: '#0a0a0a',
+            stroke: '#0a0a0a',
+            strokeWidth: 1,
+          });
+          const b2 = new fabric.Rect({
+            left: halfPx,
+            top: 12,
+            width: halfPx,
+            height: 6,
+            fill: '#ffffff',
+            stroke: '#0a0a0a',
+            strokeWidth: 1,
+          });
+          const t0 = new fabric.Text('0', {
+            left: 0,
+            top: 0,
+            fontSize: 10,
+            fontFamily: 'monospace',
+            fontWeight: 'bold',
+            fill: '#0a0a0a',
+          });
+          const t50 = new fabric.Text('50m', {
+            left: halfPx - 8,
+            top: 0,
+            fontSize: 10,
+            fontFamily: 'monospace',
+            fontWeight: 'bold',
+            fill: '#0a0a0a',
+          });
+          const t100 = new fabric.Text('100m', {
+            left: barPx - 12,
+            top: 0,
+            fontSize: 10,
+            fontFamily: 'monospace',
+            fontWeight: 'bold',
+            fill: '#0a0a0a',
+          });
+          const grp = new fabric.Group([b1, b2, t0, t50, t100], {
+            left: CANVAS_WIDTH - barPx - 80,
+            top: CANVAS_HEIGHT - 64,
+          }) as unknown as FabricDiagramObject;
+          grp.id = `scale-bar-${Date.now()}`;
+          grp.diagramType = 'north-arrow';
+          grp.diagramLabel = '그래픽 축척자 (100m)';
+          obj = grp;
+          targetLayer = '06_FRAME_AND_LABELS';
+          break;
+        }
       }
 
       if (obj) {
@@ -1117,8 +1223,15 @@ export const App: React.FC = () => {
       if (selectedObject.type !== 'group') {
         const merged = { ...(selectedObject.customProps || {}), ...newProps };
         if (newProps.fillColor) {
-          if (selectedObject.fill && selectedObject.fill !== 'transparent') {
-            selectedObject.set({ fill: newProps.fillColor });
+          if (
+            selectedObject.type !== 'line' &&
+            selectedObject.type !== 'polyline'
+          ) {
+            if (!selectedObject.fill || selectedObject.fill === 'transparent') {
+              selectedObject.set({ fill: newProps.fillColor, opacity: merged.fillOpacity ?? 0.35 });
+            } else {
+              selectedObject.set({ fill: newProps.fillColor });
+            }
           }
         }
         if (newProps.strokeColor) {
@@ -1166,9 +1279,47 @@ export const App: React.FC = () => {
         canvas.remove(selectedObject);
         canvas.insertAt(updatedObj, zIndex, false);
         canvas.setActiveObject(updatedObj);
+        setSelectedObject(updatedObj);
+      } else {
+        // Generic Fabric Group (e.g. legend, scalebar, pin, or composite plate element): apply properties directly!
+        const grp = selectedObject as unknown as fabric.Group & FabricDiagramObject;
+        const merged = { ...(grp.customProps || {}), ...newProps };
+        if (typeof newProps.fillOpacity === 'number') {
+          grp.set({ opacity: newProps.fillOpacity });
+        }
+        grp.getObjects().forEach((child) => {
+          if (newProps.strokeColor && child.stroke && child.stroke !== 'transparent') {
+            child.set({ stroke: newProps.strokeColor });
+          }
+          if (
+            newProps.fillColor &&
+            child.fill &&
+            child.fill !== 'transparent' &&
+            child.fill !== '#ffffff'
+          ) {
+            child.set({ fill: newProps.fillColor });
+          }
+          if (typeof newProps.strokeWidth === 'number' && child.stroke) {
+            child.set({ strokeWidth: newProps.strokeWidth });
+          }
+          if (newProps.dashType && child.stroke) {
+            child.set({
+              strokeDashArray:
+                newProps.dashType === 'dashed'
+                  ? [8, 5]
+                  : newProps.dashType === 'dotted'
+                  ? [3, 4]
+                  : undefined,
+            });
+          }
+        });
+        grp.customProps = merged;
+        grp.dirty = true;
+        setSelectedObject(
+          Object.assign(Object.create(Object.getPrototypeOf(grp)), grp)
+        );
       }
 
-      setSelectedObject(updatedObj);
       canvas.requestRenderAll();
       saveHistorySnapshot();
     },
@@ -1253,35 +1404,75 @@ export const App: React.FC = () => {
     [selectedObject, syncLayersFromCanvas]
   );
 
+  const ensureUnderlayLoadedAndApply = useCallback(
+    async (targetSettings: BackgroundSettings, makeVisible = true) => {
+      if (bgImageRef.current && fabricRef.current) {
+        const bgImg = bgImageRef.current;
+        bgImg.set({
+          opacity: targetSettings.opacity,
+          visible: makeVisible && targetSettings.opacity > 0.01,
+        });
+        const filters: fabric.IBaseFilter[] = [];
+        if (targetSettings.grayscale) {
+          filters.push(new fabric.Image.filters.Grayscale());
+        }
+        if (targetSettings.invert) {
+          filters.push(new fabric.Image.filters.Invert());
+        }
+        bgImg.filters = filters;
+        bgImg.applyFilters();
+        fabricRef.current.requestRenderAll();
+        return;
+      }
+      if (!makeVisible) return;
+      const existingUrl =
+        siteUnderlayDataUrl ||
+        (await stitchSatelliteUnderlayDataUrl(
+          siteCoords.lat,
+          siteCoords.lng,
+          globalRadiusRef.current
+        ));
+      if (existingUrl) {
+        setSiteUnderlayDataUrl(existingUrl);
+        loadUnderlayImageFromUrl(
+          existingUrl,
+          'satellite-underlay.jpg',
+          targetSettings.opacity,
+          targetSettings.addressLabel,
+          true
+        );
+      }
+    },
+    [loadUnderlayImageFromUrl, siteCoords.lat, siteCoords.lng, siteUnderlayDataUrl]
+  );
+
+  const handleToggleUnderlayMap = useCallback(() => {
+    setShowUnderlayMap((prev) => {
+      const next = !prev;
+      if (next) {
+        const nextOpacity = bgSettings.opacity <= 0.05 ? 0.45 : bgSettings.opacity;
+        const nextBg = { ...bgSettings, opacity: nextOpacity };
+        setBgSettings(nextBg);
+        ensureUnderlayLoadedAndApply(nextBg, true);
+      } else if (bgImageRef.current && fabricRef.current) {
+        bgImageRef.current.set({ visible: false });
+        fabricRef.current.requestRenderAll();
+      }
+      return next;
+    });
+  }, [bgSettings, ensureUnderlayLoadedAndApply]);
+
   const handleUpdateBgSettings = useCallback(
     (newBg: Partial<BackgroundSettings>) => {
       setBgSettings((prev) => {
         const merged = { ...prev, ...newBg };
-        const bgImg = bgImageRef.current;
-        const canvas = fabricRef.current;
-
-        if (bgImg && canvas) {
-          bgImg.set({
-            opacity: merged.opacity,
-            visible: merged.opacity > 0.01,
-          });
-          setShowUnderlayMap(merged.opacity > 0.01);
-
-          const filters: fabric.IBaseFilter[] = [];
-          if (merged.grayscale) {
-            filters.push(new fabric.Image.filters.Grayscale());
-          }
-          if (merged.invert) {
-            filters.push(new fabric.Image.filters.Invert());
-          }
-          bgImg.filters = filters;
-          bgImg.applyFilters();
-          canvas.requestRenderAll();
-        }
+        const shouldShow = merged.opacity > 0.01;
+        setShowUnderlayMap(shouldShow);
+        ensureUnderlayLoadedAndApply(merged, shouldShow);
         return merged;
       });
     },
-    []
+    [ensureUnderlayLoadedAndApply]
   );
 
   const handleUploadBgFile = useCallback(
@@ -1401,6 +1592,50 @@ export const App: React.FC = () => {
     saveHistorySnapshot();
   }, [selectedObject, saveHistorySnapshot]);
 
+  const handleAlignSelected = useCallback(
+    (dir: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => {
+      const canvas = fabricRef.current;
+      const active = canvas?.getActiveObject();
+      if (!canvas || !active) return;
+
+      if (active.type === 'activeSelection') {
+        const sel = active as fabric.ActiveSelection;
+        const boxW = sel.width || 0;
+        const boxH = sel.height || 0;
+        sel.getObjects().forEach((o) => {
+          const ow = o.getScaledWidth();
+          const oh = o.getScaledHeight();
+          const ox = o.originX === 'center' ? ow / 2 : 0;
+          const oy = o.originY === 'center' ? oh / 2 : 0;
+          if (dir === 'left') o.set({ left: -boxW / 2 + ox });
+          else if (dir === 'center-x') o.set({ left: o.originX === 'center' ? 0 : -ow / 2 });
+          else if (dir === 'right') o.set({ left: boxW / 2 - ow + ox });
+          else if (dir === 'top') o.set({ top: -boxH / 2 + oy });
+          else if (dir === 'center-y') o.set({ top: o.originY === 'center' ? 0 : -oh / 2 });
+          else if (dir === 'bottom') o.set({ top: boxH / 2 - oh + oy });
+          o.setCoords();
+        });
+      } else {
+        const ow = active.getScaledWidth();
+        const oh = active.getScaledHeight();
+        const ox = active.originX === 'center' ? ow / 2 : 0;
+        const oy = active.originY === 'center' ? oh / 2 : 0;
+        if (dir === 'left') active.set({ left: 48 + ox });
+        else if (dir === 'center-x')
+          active.set({ left: active.originX === 'center' ? CANVAS_WIDTH / 2 : (CANVAS_WIDTH - ow) / 2 });
+        else if (dir === 'right') active.set({ left: CANVAS_WIDTH - 48 - ow + ox });
+        else if (dir === 'top') active.set({ top: 48 + oy });
+        else if (dir === 'center-y')
+          active.set({ top: active.originY === 'center' ? CANVAS_HEIGHT / 2 : (CANVAS_HEIGHT - oh) / 2 });
+        else if (dir === 'bottom') active.set({ top: CANVAS_HEIGHT - 48 - oh + oy });
+        active.setCoords();
+      }
+      canvas.requestRenderAll();
+      saveHistorySnapshot();
+    },
+    [saveHistorySnapshot]
+  );
+
   // High-Res PNG Export
   const handleExportPng = useCallback(() => {
     const canvas = fabricRef.current;
@@ -1485,7 +1720,7 @@ export const App: React.FC = () => {
     const dxfStr = generateSiteDiaDxfContent(
       siteCoords.lat,
       siteCoords.lng,
-      250
+      globalRadiusMeters
     );
     const blob = new Blob([dxfStr], { type: 'application/dxf' });
     const url = URL.createObjectURL(blob);
@@ -1500,7 +1735,41 @@ export const App: React.FC = () => {
     showToast(
       'CAD .DXF EXPORTED // AutoCAD 및 Rhino 호환 실제 위치 벡터 도면 다운로드 완료'
     );
-  }, [siteCoords.lat, siteCoords.lng, showToast]);
+  }, [globalRadiusMeters, siteCoords.lat, siteCoords.lng, showToast]);
+
+  // Refresh Vector Studio plates when radius or multi-parcel 합필 changes!
+  useEffect(() => {
+    const refreshStudioForRadiusOrParcel = () => {
+      perPlateCanvasStateRef.current = {};
+      fetchRealSiteGisData(
+        siteCoords.lat,
+        siteCoords.lng,
+        globalRadiusRef.current
+      ).then(() => {
+        if (fabricRef.current) {
+          populatePureVectorPlateOnCanvas(fabricRef.current, {
+            plateId: activePlateIdRef.current,
+            address:
+              bgSettings.addressLabel || '서울특별시 성동구 성수동2가 315-71',
+            lat: siteCoords.lat,
+            lng: siteCoords.lng,
+            radiusMeters: globalRadiusRef.current,
+            keepBackgroundMap: showUnderlayMap,
+          });
+          syncLayersFromCanvas();
+        }
+      });
+    };
+    refreshStudioForRadiusOrParcel();
+    return subscribeCustomTargetParcels(refreshStudioForRadiusOrParcel);
+  }, [
+    globalRadiusMeters,
+    siteCoords.lat,
+    siteCoords.lng,
+    bgSettings.addressLabel,
+    showUnderlayMap,
+    syncLayersFromCanvas,
+  ]);
 
   // Keyboard Shortcuts
   useEffect(() => {
@@ -1607,6 +1876,21 @@ export const App: React.FC = () => {
         onExportPng={handleExportPng}
         onExportSvg={handleExportSvg}
         onExportDxf={handleExportDxf}
+        onCopyShareLink={() => {
+          const sp = new URLSearchParams();
+          sp.set('lat', siteCoords.lat.toFixed(6));
+          sp.set('lng', siteCoords.lng.toFixed(6));
+          sp.set('r', String(globalRadiusMeters));
+          sp.set(
+            'addr',
+            bgSettings.addressLabel || '서울특별시 성동구 성수동2가 315-71'
+          );
+          sp.set('view', workspaceView);
+          const shareUrl = `${window.location.origin}${window.location.pathname}?${sp.toString()}`;
+          window.history.replaceState(null, '', `?${sp.toString()}`);
+          navigator.clipboard?.writeText(shareUrl).catch(() => {});
+          showToast('공유 링크 복사 완료 // 팀원·건축주에게 URL을 붙여넣어 현재 분석 상태를 공유하세요');
+        }}
       />
 
       {/* VIEW 02: SITE ANALYSIS REPORT & 12 GENERATED PLATES */}
@@ -1617,6 +1901,8 @@ export const App: React.FC = () => {
           }
           lat={siteCoords.lat}
           lng={siteCoords.lng}
+          radiusMeters={globalRadiusMeters}
+          onChangeRadiusMeters={setGlobalRadiusMeters}
           underlayDataUrl={siteUnderlayDataUrl}
           onOpenMapModal={() => setIsMapModalOpen(true)}
           onOpenArchiMapStudio={() => setWorkspaceView('archimap')}
@@ -1632,16 +1918,26 @@ export const App: React.FC = () => {
 
       {/* VIEW 04: ARCHIMAP + MASSLABS KOREA 2D/3D STUDIO */}
       {workspaceView === 'archimap' && (
-        <ArchiMapStudio
-          address={
-            bgSettings.addressLabel || '서울특별시 성동구 성수동2가 315-71'
+        <Suspense
+          fallback={
+            <div className="flex-1 bg-neutral-950 text-white flex items-center justify-center font-mono text-xs">
+              3D · 일조 · 조례 · 사업성 스튜디오 로딩 중...
+            </div>
           }
-          lat={siteCoords.lat}
-          lng={siteCoords.lng}
-          underlayDataUrl={siteUnderlayDataUrl}
-          onOpenMapModal={() => setIsMapModalOpen(true)}
-          onSwitchToVectorStudio={() => setWorkspaceView('editor')}
-        />
+        >
+          <ArchiMapStudio
+            address={
+              bgSettings.addressLabel || '서울특별시 성동구 성수동2가 315-71'
+            }
+            lat={siteCoords.lat}
+            lng={siteCoords.lng}
+            radiusMeters={globalRadiusMeters}
+            onChangeRadiusMeters={setGlobalRadiusMeters}
+            underlayDataUrl={siteUnderlayDataUrl}
+            onOpenMapModal={() => setIsMapModalOpen(true)}
+            onSwitchToVectorStudio={() => setWorkspaceView('editor')}
+          />
+        </Suspense>
       )}
 
       {/* VIEW 03: PURE VECTOR STUDIO (Per-Plate Independent Layer Workspace) */}
@@ -1654,11 +1950,7 @@ export const App: React.FC = () => {
           activeTool={activeTool}
           onSelectTool={handleSelectTool}
           onQuickAddElement={handleQuickAddElement}
-          onGenerateFullPreset={() => {
-            if (window.confirm('이 도판에서 고친 내용을 모두 지우고 처음 상태로 되돌릴까요?')) {
-              handleResetCurrentPlateLayer();
-            }
-          }}
+          onGenerateFullPreset={handleResetCurrentPlateLayer}
           isDrawingPolygon={activeTool === 'polygon-draw'}
           polygonPointsCount={polygonDraftPoints.length}
           onFinishPolygon={finishInteractivePolygon}
@@ -1668,10 +1960,17 @@ export const App: React.FC = () => {
           }}
         />
 
-        {/* Center Interactive Vector Canvas Stage */}
+        {/* Center Interactive Vector Canvas Stage (Ctrl/Alt + Wheel Zoom supported!) */}
         <main
           ref={editorMainRef}
           className="flex-1 min-w-0 arch-studio-grid flex flex-col items-center justify-between overflow-auto p-4 relative"
+          onWheel={(e) => {
+            if (e.ctrlKey || e.altKey || e.metaKey) {
+              e.preventDefault();
+              const delta = e.deltaY < 0 ? 0.08 : -0.08;
+              setZoom((z) => Math.max(0.3, Math.min(1.8, +(z + delta).toFixed(2))));
+            }
+          }}
           onDragOver={(e) => {
             e.preventDefault();
             setIsDraggingOver(true);
@@ -1754,7 +2053,10 @@ export const App: React.FC = () => {
           onSendBackward={handleSendBackward}
           onDuplicateSelected={handleDuplicateSelected}
           onDeleteSelected={handleDeleteSelected}
+          onAlignSelected={handleAlignSelected}
           bgSettings={bgSettings}
+          showUnderlayMap={showUnderlayMap}
+          onToggleUnderlayMap={handleToggleUnderlayMap}
           onUpdateBgSettings={handleUpdateBgSettings}
           onOpenMapModal={() => setIsMapModalOpen(true)}
           layers={layers}
@@ -1830,11 +2132,15 @@ export const App: React.FC = () => {
       )}
 
       {/* VWorld OpenLayers Map Modal */}
-      <MapModal
-        isOpen={isMapModalOpen}
-        onClose={() => setIsMapModalOpen(false)}
-        onApplySiteMap={handleApplySiteMap}
-      />
+      {isMapModalOpen && (
+        <Suspense fallback={null}>
+          <MapModal
+            isOpen={isMapModalOpen}
+            onClose={() => setIsMapModalOpen(false)}
+            onApplySiteMap={handleApplySiteMap}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

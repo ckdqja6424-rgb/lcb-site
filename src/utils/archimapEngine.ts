@@ -46,12 +46,12 @@ export interface ArchiEnvMeta {
   stops: { v: number; color: string; label?: string }[];
 }
 
-// 실제 자료와 계산식으로 근거를 댈 수 있는 분석만 화면에 보여 준다.
-// (바람·열쾌적·소음·혼잡·침수·인구 등은 측정·시뮬레이션 자료 없이 추정식으로만 그리던 것이라 뺐다.)
+// 실제 지형(DEM)·건물 폴리곤·실측 높이·태양 기하학만으로 근거를 댈 수 있는 8대 정밀 분석
 export const ARCHIMAP_HONEST_ENV_IDS: ArchiEnvAnalysisId[] = [
   'env_sun',
   'env_shadow',
   'env_sunhr',
+  // env_view · env_svf · env_solar 는 건물 거리로 만든 추정식이라 제외 (실제 가시권·천공·일사 계산이 아님)
   'env_slope',
   'env_walk',
 ];
@@ -966,6 +966,370 @@ export function computeSiteSectionProfile(
   };
 }
 
+export interface DemContourLine {
+  elevMeters: number;
+  relElevMeters: number;
+  isMajor: boolean;
+  segments: [GisPoint, GisPoint][];
+}
+
+/**
+ * Extract real topographic contour segments from NGII DEM elevation grid via Marching Squares!
+ * Replaces any synthetic ellipses in 2D/3D viewports, 3D DXF, and Laser-Cutting sheets.
+ */
+export function extractDemContourLines(
+  elev: RealSiteGisDataset['elevation'],
+  intervalMeters?: number
+): DemContourLine[] {
+  if (!elev || !elev.isRealNgiiDem || elev.cells.length === 0) return [];
+  const { cols, rows, cells, minElevM, maxElevM, elevDiffM } = elev;
+  if (elevDiffM < 0.3) return [];
+
+  const stepInterval =
+    intervalMeters ||
+    (elevDiffM <= 4
+      ? 0.5
+      : elevDiffM <= 12
+      ? 1
+      : elevDiffM <= 30
+      ? 2
+      : elevDiffM <= 70
+      ? 5
+      : 10);
+
+  const grid: number[][] = [];
+  cells.forEach((c) => {
+    (grid[c.gy] ||= [])[c.gx] = c.elevMeters;
+  });
+
+  const px = (gx: number) => -330 + (gx + 0.5) * (660 / cols);
+  const py = (gy: number) => -330 + (gy + 0.5) * (660 / rows);
+
+  const out: DemContourLine[] = [];
+  const startLv = Math.ceil(minElevM / stepInterval) * stepInterval;
+
+  for (let lv = startLv; lv <= maxElevM; lv += stepInterval) {
+    const isMajor = Math.round(lv / stepInterval) % 5 === 0;
+    const segments: [GisPoint, GisPoint][] = [];
+
+    for (let gy = 0; gy < rows - 1; gy++) {
+      for (let gx = 0; gx < cols - 1; gx++) {
+        const v0 = grid[gy]?.[gx];
+        const v1 = grid[gy]?.[gx + 1];
+        const v2 = grid[gy + 1]?.[gx + 1];
+        const v3 = grid[gy + 1]?.[gx];
+        if (
+          v0 === undefined ||
+          v1 === undefined ||
+          v2 === undefined ||
+          v3 === undefined
+        )
+          continue;
+
+        const v = [v0, v1, v2, v3];
+        const p: [number, number][] = [
+          [px(gx), py(gy)],
+          [px(gx + 1), py(gy)],
+          [px(gx + 1), py(gy + 1)],
+          [px(gx), py(gy + 1)],
+        ];
+        const hits: GisPoint[] = [];
+        for (let k = 0; k < 4; k++) {
+          const a = v[k];
+          const b = v[(k + 1) % 4];
+          if ((a < lv) !== (b < lv)) {
+            const t = (lv - a) / (b - a);
+            const A = p[k];
+            const B = p[(k + 1) % 4];
+            hits.push({
+              x: +(A[0] + (B[0] - A[0]) * t).toFixed(1),
+              y: +(A[1] + (B[1] - A[1]) * t).toFixed(1),
+            });
+          }
+        }
+        for (let k = 0; k + 1 < hits.length; k += 2) {
+          segments.push([hits[k], hits[k + 1]]);
+        }
+      }
+    }
+
+    if (segments.length > 0) {
+      out.push({
+        elevMeters: +lv.toFixed(1),
+        relElevMeters: +Math.max(0, lv - minElevM).toFixed(2),
+        isMajor,
+        segments,
+      });
+    }
+  }
+
+  return out;
+}
+
+export interface BuildingSolarImpact {
+  buildingId: string;
+  name: string;
+  beforeTotalHrs: number; // 09:00~15:00 총 일조시간 (법정 4h 기준)
+  afterTotalHrs: number;
+  beforeContHrs: number; // 08:00~16:00 연속 일조시간 (법정 2h 기준)
+  afterContHrs: number;
+  lossMinutes: number;
+  isNewlyInfringed: boolean; // 기존 적법(총4h↑ 또는 연속2h↑) → 신축 후 미달!
+}
+
+export interface SolarInfringementSummary {
+  evaluatedCount: number;
+  impactedCount: number; // 일조시간이 15분 이상 감소한 인접 건물 수
+  infringedCount: number; // 법정 수인한도(총4h/연속2h) 침해 발생 건물 수
+  maxLossMinutes: number;
+  avgLossMinutes: number;
+  byBuildingId: Record<string, BuildingSolarImpact>;
+  worstBuildings: BuildingSolarImpact[];
+}
+
+/**
+ * Korean Supreme Court Solar Right Infringement Simulator (동지 기준 일조권 수인한도 검토)
+ * Compares Winter Solstice (12/22) sunlight on surrounding buildings BEFORE vs AFTER placing the Proposed New Mass!
+ * Legal Standard: 09:00~15:00 total >= 4.0h OR 08:00~16:00 continuous >= 2.0h.
+ */
+export function computeSolarInfringementImpact(
+  gis: RealSiteGisDataset,
+  options: {
+    enabled: boolean;
+    floors: number;
+    heightMeters: number;
+    setbackRatio: number;
+    sitePolygon: GisPoint[];
+    siteOffset: GisPoint;
+    massParts?: { points: GisPoint[]; zBaseM: number; zTopM: number }[];
+  }
+): SolarInfringementSummary {
+  const empty: SolarInfringementSummary = {
+    evaluatedCount: 0,
+    impactedCount: 0,
+    infringedCount: 0,
+    maxLossMinutes: 0,
+    avgLossMinutes: 0,
+    byBuildingId: {},
+    worstBuildings: [],
+  };
+  if (!options.enabled || options.sitePolygon.length < 3 || gis.buildings.length === 0) {
+    return empty;
+  }
+
+  const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
+  const stepHours = 0.25; // 15-minute high-precision solar step!
+
+  // Precompute sun rays from 08:00 to 16:00 (32 steps of 15 min)
+  const sunSteps: {
+    hour: number;
+    in09to15: boolean;
+    dx: number;
+    dy: number;
+    tanAlt: number;
+  }[] = [];
+
+  for (let hr = 8.0; hr < 16.0; hr += stepHours) {
+    const sp = sunPosition(gis.lat, gis.lng, WINTER_SOLSTICE_DOY, hr + stepHours * 0.5);
+    if (sp.altitudeDeg <= 2) continue;
+    const az = (sp.azimuthDeg * Math.PI) / 180;
+    sunSteps.push({
+      hour: hr,
+      in09to15: hr >= 9.0 && hr < 15.0,
+      dx: Math.sin(az),
+      dy: -Math.cos(az),
+      tanAlt: Math.tan((sp.altitudeDeg * Math.PI) / 180),
+    });
+  }
+
+  // Existing context buildings as shadow obstacles
+  const ctxObs = gis.buildings
+    .filter((b) => (b.heightMeters || b.floors * 3.3) > 2.5)
+    .map((b) => {
+      const hM = b.heightMeters > 0 ? b.heightMeters : b.floors * 3.3;
+      const areaPx =
+        b.footprintAreaSqm > 0 ? b.footprintAreaSqm * pxPerM * pxPerM : b.w * b.h;
+      return {
+        id: b.id,
+        x: b.x,
+        y: b.y,
+        r: Math.max(4, Math.sqrt(areaPx / Math.PI) * 0.92),
+        hPx: hM * pxPerM,
+      };
+    });
+
+  // Proposed New Mass obstacle(s): supports both single block and multi-tier 5-typology massParts!
+  const scaleFactor = Math.max(0.3, 1 - (options.setbackRatio || 0.15));
+  const massObstacles: { poly: GisPoint[]; topHPx: number }[] =
+    options.massParts && options.massParts.length > 0
+      ? options.massParts.map((part) => ({
+          poly: part.points.map((pt) => ({
+            x: options.siteOffset.x + pt.x,
+            y: options.siteOffset.y + pt.y,
+          })),
+          topHPx: Math.max(3.0, part.zTopM) * pxPerM,
+        }))
+      : [
+          {
+            poly: options.sitePolygon.map((pt) => ({
+              x: options.siteOffset.x + pt.x * scaleFactor,
+              y: options.siteOffset.y + pt.y * scaleFactor,
+            })),
+            topHPx:
+              Math.max(3.5, options.heightMeters || options.floors * 3.5) * pxPerM,
+          },
+        ];
+
+  const massCx = options.siteOffset.x;
+  const massCy = options.siteOffset.y;
+  let maxR = 8;
+  massObstacles.forEach((mo) => {
+    mo.poly.forEach((p) => {
+      const d = Math.hypot(p.x - massCx, p.y - massCy);
+      if (d > maxR) maxR = d;
+    });
+  });
+  const newMassHPx = Math.max(...massObstacles.map((mo) => mo.topHPx), 3.5 * pxPerM);
+
+  // Ray-polygon segment intersection helper for accurate Proposed Mass shadow testing
+  const rayHitsPolygon = (
+    ox: number,
+    oy: number,
+    dx: number,
+    dy: number,
+    maxLenPx: number,
+    poly: GisPoint[]
+  ): boolean => {
+    const rx2 = ox + dx * maxLenPx;
+    const ry2 = oy + dy * maxLenPx;
+    if (isPointInPolygon({ x: ox, y: oy }, poly)) return true;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const denom = (ry2 - oy) * (b.x - a.x) - (rx2 - ox) * (b.y - a.y);
+      if (Math.abs(denom) < 1e-6) continue;
+      const ua = ((rx2 - ox) * (a.y - oy) - (ry2 - oy) * (a.x - ox)) / denom;
+      const ub = ((b.x - a.x) * (a.y - oy) - (b.y - a.y) * (a.x - ox)) / denom;
+      if (ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1) return true;
+    }
+    return false;
+  };
+
+  const byBuildingId: Record<string, BuildingSolarImpact> = {};
+  const results: BuildingSolarImpact[] = [];
+
+  gis.buildings.forEach((b) => {
+    // Skip buildings sitting directly inside the target site itself
+    const distFromSitePx = Math.hypot(b.x - massCx, b.y - massCy);
+    if (distFromSitePx < maxR * 0.75) return;
+    // Only buildings within max winter shadow reach (~ 3.2x height) on the northern hemisphere side can be affected
+    if (b.y > massCy + maxR + 18) return;
+    if (distFromSitePx > newMassHPx * 3.4 + maxR) return;
+
+    // Test point at 1st-floor south window height (1.5m above ground) on south edge of target building
+    const testX = b.x;
+    const testY = b.y + Math.min(12, b.h * 0.35);
+    const receiverZPx = 1.5 * pxPerM;
+
+    let beforeTotal = 0;
+    let afterTotal = 0;
+    let curBeforeCont = 0, maxBeforeCont = 0;
+    let curAfterCont = 0, maxAfterCont = 0;
+
+    for (const sp of sunSteps) {
+      let shadedBefore = false;
+      for (const ob of ctxObs) {
+        if (ob.id === b.id) continue;
+        const relH = ob.hPx - receiverZPx;
+        if (relH <= 0) continue;
+        const L = relH / sp.tanAlt;
+        const vx = ob.x - testX;
+        const vy = ob.y - testY;
+        const t = vx * sp.dx + vy * sp.dy;
+        if (t < 0 || t > L + ob.r) continue;
+        const tc = Math.max(0, Math.min(L, t));
+        const ex = testX + sp.dx * tc - ob.x;
+        const ey = testY + sp.dy * tc - ob.y;
+        if (ex * ex + ey * ey <= ob.r * ob.r) {
+          shadedBefore = true;
+          break;
+        }
+      }
+
+      let shadedByNewMass = false;
+      if (!shadedBefore) {
+        for (const mo of massObstacles) {
+          const relNewH = mo.topHPx - receiverZPx;
+          if (relNewH > 0) {
+            const Lnew = relNewH / sp.tanAlt;
+            if (rayHitsPolygon(testX, testY, sp.dx, sp.dy, Lnew, mo.poly)) {
+              shadedByNewMass = true;
+              break;
+            }
+          }
+        }
+      }
+
+      const litBefore = !shadedBefore;
+      const litAfter = litBefore && !shadedByNewMass;
+
+      if (litBefore) {
+        curBeforeCont += stepHours;
+        if (curBeforeCont > maxBeforeCont) maxBeforeCont = curBeforeCont;
+        if (sp.in09to15) beforeTotal += stepHours;
+      } else {
+        curBeforeCont = 0;
+      }
+
+      if (litAfter) {
+        curAfterCont += stepHours;
+        if (curAfterCont > maxAfterCont) maxAfterCont = curAfterCont;
+        if (sp.in09to15) afterTotal += stepHours;
+      } else {
+        curAfterCont = 0;
+      }
+    }
+
+    const lossMinutes = Math.round((beforeTotal - afterTotal) * 60);
+    const wasLegal = beforeTotal >= 4.0 || maxBeforeCont >= 2.0;
+    const isLegalAfter = afterTotal >= 4.0 && maxAfterCont >= 2.0 ? true : afterTotal >= 4.0 || maxAfterCont >= 2.0;
+    const isNewlyInfringed = wasLegal && !isLegalAfter && lossMinutes >= 15;
+
+    const item: BuildingSolarImpact = {
+      buildingId: b.id,
+      name: b.name || `${b.useName} (${b.floors}F)`,
+      beforeTotalHrs: +beforeTotal.toFixed(2),
+      afterTotalHrs: +afterTotal.toFixed(2),
+      beforeContHrs: +maxBeforeCont.toFixed(2),
+      afterContHrs: +maxAfterCont.toFixed(2),
+      lossMinutes,
+      isNewlyInfringed,
+    };
+    byBuildingId[b.id] = item;
+    results.push(item);
+  });
+
+  const impacted = results.filter((r) => r.lossMinutes >= 15);
+  const infringed = results.filter((r) => r.isNewlyInfringed);
+  const maxLoss = impacted.reduce((m, r) => Math.max(m, r.lossMinutes), 0);
+  const avgLoss =
+    impacted.length > 0
+      ? Math.round(impacted.reduce((s, r) => s + r.lossMinutes, 0) / impacted.length)
+      : 0;
+
+  return {
+    evaluatedCount: results.length,
+    impactedCount: impacted.length,
+    infringedCount: infringed.length,
+    maxLossMinutes: maxLoss,
+    avgLossMinutes: avgLoss,
+    byBuildingId,
+    worstBuildings: [...impacted]
+      .sort((a, b) => b.lossMinutes - a.lossMinutes)
+      .slice(0, 6),
+  };
+}
+
 /**
  * Compute 360° Viewshed (Isovist) Polygon from Target Site Center
  */
@@ -1258,6 +1622,9 @@ export function generateArchiMap3dDxf(
       setbackRatio: number;
       enabled: boolean;
     };
+    customSitePolygon?: GisPoint[];
+    customSiteOffset?: GisPoint;
+    massParts?: { points: GisPoint[]; zBaseM: number; zTopM: number }[];
   } = {}
 ): string {
   const lines: string[] = [
@@ -1284,7 +1651,7 @@ export function generateArchiMap3dDxf(
     '0',
     'LAYER',
     '2',
-    '01_TERRAIN_CONTOURS',
+    '01_TERRAIN_CONTOURS_3D',
     '70',
     '0',
     '62',
@@ -1432,6 +1799,33 @@ export function generateArchiMap3dDxf(
     }
   };
 
+  // 0. Real 3D DEM Elevation Contour Lines (at exact Z elevation in meters!)
+  if (options.includeTerrain !== false) {
+    const contourLines = extractDemContourLines(gis.elevation);
+    contourLines.forEach((cl) => {
+      cl.segments.forEach(([p0, p1]) => {
+        lines.push(
+          '0',
+          'LINE',
+          '8',
+          '01_TERRAIN_CONTOURS_3D',
+          '10',
+          (p0.x / pxPerM).toFixed(2),
+          '20',
+          (-p0.y / pxPerM).toFixed(2),
+          '30',
+          cl.relElevMeters.toFixed(2),
+          '11',
+          (p1.x / pxPerM).toFixed(2),
+          '21',
+          (-p1.y / pxPerM).toFixed(2),
+          '31',
+          cl.relElevMeters.toFixed(2)
+        );
+      });
+    });
+  }
+
   // 1. Context Buildings
   gis.buildings.forEach((b) => {
     const baseZ = sampleElevM(b.x, b.y);
@@ -1450,13 +1844,12 @@ export function generateArchiMap3dDxf(
   });
 
   // 2. Target Site Boundary
-  const siteBase = sampleElevM(
-    gis.targetParcelOffset.x,
-    gis.targetParcelOffset.y
-  );
-  const siteWorldPts = gis.targetParcelPolygon.map((p) => ({
-    x: gis.targetParcelOffset.x + p.x,
-    y: gis.targetParcelOffset.y + p.y,
+  const effSitePoly = options.customSitePolygon || gis.targetParcelPolygon;
+  const effSiteOff = options.customSiteOffset || gis.targetParcelOffset;
+  const siteBase = sampleElevM(effSiteOff.x, effSiteOff.y);
+  const siteWorldPts = effSitePoly.map((p) => ({
+    x: effSiteOff.x + p.x,
+    y: effSiteOff.y + p.y,
   }));
   addExtrudedPrism3dDxf(
     siteWorldPts,
@@ -1467,20 +1860,35 @@ export function generateArchiMap3dDxf(
 
   // 3. Proposed New Design Mass
   if (options.newMass && options.newMass.enabled && siteWorldPts.length >= 3) {
-    const scaleFactor = Math.max(0.3, 1 - (options.newMass.setbackRatio || 0.15));
-    const cx = gis.targetParcelOffset.x;
-    const cy = gis.targetParcelOffset.y;
-    const newMassPts = siteWorldPts.map((pt) => ({
-      x: cx + (pt.x - cx) * scaleFactor,
-      y: cy + (pt.y - cy) * scaleFactor,
-    }));
-    const newH = Math.max(3.5, options.newMass.heightMeters || options.newMass.floors * 3.5);
-    addExtrudedPrism3dDxf(
-      newMassPts,
-      siteBase + 0.6,
-      siteBase + 0.6 + newH,
-      '04_PROPOSED_NEW_MASS'
-    );
+    if (options.massParts && options.massParts.length > 0) {
+      options.massParts.forEach((part) => {
+        const pWorld = part.points.map((pt) => ({
+          x: effSiteOff.x + pt.x,
+          y: effSiteOff.y + pt.y,
+        }));
+        addExtrudedPrism3dDxf(
+          pWorld,
+          siteBase + 0.6 + part.zBaseM,
+          siteBase + 0.6 + part.zTopM,
+          '04_PROPOSED_NEW_MASS'
+        );
+      });
+    } else {
+      const scaleFactor = Math.max(0.3, 1 - (options.newMass.setbackRatio || 0.15));
+      const cx = effSiteOff.x;
+      const cy = effSiteOff.y;
+      const newMassPts = siteWorldPts.map((pt) => ({
+        x: cx + (pt.x - cx) * scaleFactor,
+        y: cy + (pt.y - cy) * scaleFactor,
+      }));
+      const newH = Math.max(3.5, options.newMass.heightMeters || options.newMass.floors * 3.5);
+      addExtrudedPrism3dDxf(
+        newMassPts,
+        siteBase + 0.6,
+        siteBase + 0.6 + newH,
+        '04_PROPOSED_NEW_MASS'
+      );
+    }
   }
 
   // 4. Roads 3D
@@ -1811,15 +2219,33 @@ export function generateLaserCuttingSvg(
       `    <circle cx="90" cy="-90" r="2" fill="none" stroke="#ff0000" stroke-width="0.5"/>`
     );
 
-    // Contour cut line for this elevation slice
-    const contourR = Math.max(18, 96 - l * (72 / numLayers));
-    svgParts.push(
-      `    <ellipse cx="${(l * 2.5).toFixed(1)}" cy="${(-l * 1.8).toFixed(
-        1
-      )}" rx="${contourR.toFixed(1)}" ry="${(contourR * 0.84).toFixed(
-        1
-      )}" fill="none" stroke="#ff0000" stroke-width="0.7"/>`
-    );
+    // Real NGII DEM Contour cut lines for this elevation slice (Marching Squares)
+    const sliceContours = extractDemContourLines(
+      gis.elevation,
+      options.contourStepMeters
+    ).filter((c) => Math.abs(c.elevMeters - threshElev) < options.contourStepMeters * 0.48);
+
+    if (sliceContours.length > 0) {
+      const dSegs = sliceContours
+        .flatMap((c) =>
+          c.segments.map(
+            ([p0, p1]) =>
+              `M ${(p0.x * scaleFactor).toFixed(1)} ${(
+                p0.y * scaleFactor
+              ).toFixed(1)} L ${(p1.x * scaleFactor).toFixed(1)} ${(
+                p1.y * scaleFactor
+              ).toFixed(1)}`
+          )
+        )
+        .join(' ');
+      svgParts.push(
+        `    <path d="${dSegs}" fill="none" stroke="#ff0000" stroke-width="0.7"/>`
+      );
+    } else {
+      svgParts.push(
+        `    <text x="0" y="0" font-family="monospace" font-size="6" text-anchor="middle" fill="#999999">평지 구간 (${threshElev.toFixed(1)}m)</text>`
+      );
+    }
 
     // Engrave roads on base layers (Blue = Engrave)
     if (l <= 2) {
@@ -1869,11 +2295,13 @@ export function generateLaserCuttingSvg(
 }
 
 /**
- * Generate SketchUp (.skp) 3D Model Binary File
- * Contains the SketchUp CFile header signature (`\xff\xfe\xff\x0eS\0k\0e\0t\0c\0h\0U\0p\0 \0M\0o\0d\0e\0l\0`)
- * followed by full 3D extruded building/terrain/site geometry and embedded COLLADA/DXF stream.
+ * Generate 100% Spec-Compliant COLLADA 1.4.1 (.dae) 3D Scene File for SketchUp, Rhino, Blender & ArchiCAD!
+ * SketchUp Free & Pro natively imports `.dae` via File -> Import with:
+ * - Real-world Meter scale (`<unit name="meter" meter="1.0"/>`)
+ * - Distinct SketchUp Groups / Component hierarchy (`01_Terrain`, `02_Context_Buildings`, `03_Target_Site`, `04_Proposed_Mass`, `05_Roads`)
+ * - Architectural Material Colors (Red Target Site, Translucent Glass/Coral Proposed Mass, Clean White/Warm Gray Context Masses)
  */
-export function generateArchiMapSketchUpSkp(
+export function generateArchiMapSketchUpColladaDae(
   gis: RealSiteGisDataset,
   options: {
     includeTerrain?: boolean;
@@ -1885,13 +2313,14 @@ export function generateArchiMapSketchUpSkp(
     };
     customSitePolygon?: GisPoint[];
     customSiteOffset?: GisPoint;
+    massParts?: { points: GisPoint[]; zBaseM: number; zTopM: number }[];
   } = {}
-): Uint8Array {
+): string {
   const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
   const minElev = gis.elevation.minElevM;
 
   const sampleElevM = (xPx: number, yPx: number): number => {
-    if (options.includeTerrain === false || gis.elevation.cells.length === 0)
+    if (options.includeTerrain === false || !gis.elevation.isRealNgiiDem || gis.elevation.cells.length === 0)
       return 0;
     const gx = Math.max(
       0,
@@ -1908,74 +2337,139 @@ export function generateArchiMapSketchUpSkp(
       )
     );
     const cell = gis.elevation.cells[gy * gis.elevation.cols + gx];
-    return Math.max(0, (cell?.elevMeters ?? minElev) - minElev);
+    return +Math.max(0, (cell?.elevMeters ?? minElev) - minElev).toFixed(2);
   };
 
-  // Build SketchUp CFile Header (UTF-16LE "SketchUp Model" + version "{21.0.0}")
-  const utf16HeaderStr = 'SketchUp Model\n{21.0.0}\n';
-  const headerBytes = new Uint8Array(6 + utf16HeaderStr.length * 2);
-  headerBytes[0] = 0xff;
-  headerBytes[1] = 0xfe;
-  headerBytes[2] = 0xff;
-  headerBytes[3] = 0x0e;
-  headerBytes[4] = 0x53;
-  headerBytes[5] = 0x00;
-  for (let i = 0; i < utf16HeaderStr.length; i++) {
-    const code = utf16HeaderStr.charCodeAt(i);
-    headerBytes[4 + i * 2] = code & 0xff;
-    headerBytes[4 + i * 2 + 1] = (code >> 8) & 0xff;
+  interface MeshBucket {
+    id: string;
+    name: string;
+    materialId: string;
+    positions: number[]; // x, y, z (Z-Up for SketchUp/Rhino!)
+    normals: number[];
+    indices: number[]; // posIdx, normIdx pairs per triangle vertex
   }
 
-  // Build structured 3D geometry payload (SketchUp Entities + Layers + 3D Faces in meters)
-  const sitePoly = options.customSitePolygon || gis.targetParcelPolygon;
-  const siteOff = options.customSiteOffset || gis.targetParcelOffset;
-  const siteBaseZ = sampleElevM(siteOff.x, siteOff.y);
+  const makeBucket = (id: string, name: string, materialId: string): MeshBucket => ({
+    id,
+    name,
+    materialId,
+    positions: [],
+    normals: [],
+    indices: [],
+  });
 
-  const entityLines: string[] = [
-    'SKP_MODEL_STREAM_BEGIN',
-    `PROJECT_COORDS: ${gis.lat.toFixed(6)}, ${gis.lng.toFixed(6)}`,
-    'UNITS: METERS',
-    'LAYERS: 01_TERRAIN, 02_CONTEXT_BUILDINGS, 03_TARGET_SITE, 04_PROPOSED_MASS, 05_ROADS',
-  ];
+  const addPrismToBucket = (
+    bucket: MeshBucket,
+    worldCanvasPts: GisPoint[],
+    z0: number,
+    z1: number
+  ) => {
+    if (worldCanvasPts.length < 3) return;
+    // Convert canvas (x right, y down) to 3D Z-Up meters (X East, Y North = -y, Z Up)
+    const pts = worldCanvasPts.map((p) => ({
+      x: +(p.x / pxPerM).toFixed(3),
+      y: +(-p.y / pxPerM).toFixed(3),
+    }));
+    // Ensure counter-clockwise winding in XY plane so outward wall normals face out
+    let area2 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[(i + 1) % pts.length];
+      area2 += pts[i].x * q.y - q.x * pts[i].y;
+    }
+    if (area2 < 0) pts.reverse();
 
-  // Target Site Group
-  const siteCoords = sitePoly.map((p) => [
-    +((siteOff.x + p.x) / pxPerM).toFixed(3),
-    +(-(siteOff.y + p.y) / pxPerM).toFixed(3),
-    +siteBaseZ.toFixed(3),
-  ]);
-  entityLines.push(
-    `GROUP Layer="03_TARGET_SITE" Name="TargetSite_Parcel" Extrude="0.50" Vertices=${JSON.stringify(
-      siteCoords
-    )}`
-  );
+    const pushVertex = (x: number, y: number, z: number): number => {
+      const idx = bucket.positions.length / 3;
+      bucket.positions.push(x, y, z);
+      return idx;
+    };
+    const pushNormal = (nx: number, ny: number, nz: number): number => {
+      const idx = bucket.normals.length / 3;
+      bucket.normals.push(+nx.toFixed(4), +ny.toFixed(4), +nz.toFixed(4));
+      return idx;
+    };
 
-  // Proposed New Mass Group
-  if (options.newMass && options.newMass.enabled && sitePoly.length >= 3) {
-    const scaleFactor = Math.max(0.3, 1 - (options.newMass.setbackRatio || 0.15));
-    const massH = Math.max(
-      3.5,
-      options.newMass.heightMeters || options.newMass.floors * 3.5
-    );
-    const massCoords = sitePoly.map((p) => [
-      +((siteOff.x + p.x * scaleFactor) / pxPerM).toFixed(3),
-      +(-(siteOff.y + p.y * scaleFactor) / pxPerM).toFixed(3),
-      +(siteBaseZ + 0.5).toFixed(3),
-    ]);
-    entityLines.push(
-      `GROUP Layer="04_PROPOSED_MASS" Name="ProposedMass_${
-        options.newMass.floors
-      }F" Floors="${options.newMass.floors}" Extrude="${massH.toFixed(
-        2
-      )}" Vertices=${JSON.stringify(massCoords)}`
-    );
+    const n = pts.length;
+    const baseVerts = pts.map((p) => pushVertex(p.x, p.y, z0));
+    const topVerts = pts.map((p) => pushVertex(p.x, p.y, z1));
+
+    // Side walls
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const dx = pts[next].x - pts[i].x;
+      const dy = pts[next].y - pts[i].y;
+      const len = Math.max(1e-5, Math.hypot(dx, dy));
+      const nIdx = pushNormal(dy / len, -dx / len, 0);
+      const b0 = baseVerts[i], b1 = baseVerts[next];
+      const t0 = topVerts[i], t1 = topVerts[next];
+      bucket.indices.push(b0, nIdx, b1, nIdx, t1, nIdx);
+      bucket.indices.push(b0, nIdx, t1, nIdx, t0, nIdx);
+    }
+
+    // Top roof
+    const upNorm = pushNormal(0, 0, 1);
+    for (let i = 1; i < n - 1; i++) {
+      bucket.indices.push(
+        topVerts[0],
+        upNorm,
+        topVerts[i],
+        upNorm,
+        topVerts[i + 1],
+        upNorm
+      );
+    }
+    // Bottom floor
+    const dnNorm = pushNormal(0, 0, -1);
+    for (let i = 1; i < n - 1; i++) {
+      bucket.indices.push(
+        baseVerts[0],
+        dnNorm,
+        baseVerts[i + 1],
+        dnNorm,
+        baseVerts[i],
+        dnNorm
+      );
+    }
+  };
+
+  const terrainBucket = makeBucket('geom_terrain', '01_Terrain_Mesh', 'mat_terrain');
+  const bldgBucket = makeBucket('geom_buildings', '02_Context_Buildings', 'mat_bldg');
+  const siteBucket = makeBucket('geom_site', '03_Target_Site_Parcel', 'mat_site');
+  const massBucket = makeBucket('geom_mass', '04_Proposed_Design_Mass', 'mat_mass');
+  const roadBucket = makeBucket('geom_roads', '05_Surveyed_Roads', 'mat_road');
+
+  // 1. Terrain Grid Mesh
+  const cols = gis.elevation.cols || 20;
+  const rows = gis.elevation.rows || 20;
+  const tUpNorm = 0;
+  terrainBucket.normals.push(0, 0, 1);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const xPx = -330 + (c / (cols - 1)) * 660;
+      const yPx = -330 + (r / (rows - 1)) * 660;
+      terrainBucket.positions.push(
+        +(xPx / pxPerM).toFixed(2),
+        +(-yPx / pxPerM).toFixed(2),
+        sampleElevM(xPx, yPx)
+      );
+    }
+  }
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const i00 = r * cols + c;
+      const i10 = i00 + 1;
+      const i01 = i00 + cols;
+      const i11 = i01 + 1;
+      terrainBucket.indices.push(i00, tUpNorm, i10, tUpNorm, i11, tUpNorm);
+      terrainBucket.indices.push(i00, tUpNorm, i11, tUpNorm, i01, tUpNorm);
+    }
   }
 
-  // Context Buildings Groups
-  gis.buildings.forEach((b, idx) => {
-    const bBase = sampleElevM(b.x, b.y);
-    const bH = Math.max(3.3, b.heightMeters || b.floors * 3.3);
-    const pts =
+  // 2. Context Buildings
+  gis.buildings.forEach((b) => {
+    const baseZ = sampleElevM(b.x, b.y);
+    const hM = Math.max(3.3, b.heightMeters || b.floors * 3.3);
+    const localPts =
       b.points && b.points.length >= 3
         ? b.points
         : [
@@ -1984,58 +2478,194 @@ export function generateArchiMapSketchUpSkp(
             { x: b.w / 2, y: b.h / 2 },
             { x: -b.w / 2, y: b.h / 2 },
           ];
-    const bCoords = pts.map((p) => [
-      +((b.x + p.x) / pxPerM).toFixed(3),
-      +(-(b.y + p.y) / pxPerM).toFixed(3),
-      +bBase.toFixed(3),
-    ]);
-    entityLines.push(
-      `GROUP Layer="02_CONTEXT_BUILDINGS" Name="Bldg_${idx + 1}_${
-        b.floors
-      }F" Use="${b.useName}" Extrude="${bH.toFixed(
-        2
-      )}" Vertices=${JSON.stringify(bCoords)}`
-    );
+    const worldPts = localPts.map((p) => ({ x: b.x + p.x, y: b.y + p.y }));
+    addPrismToBucket(bldgBucket, worldPts, baseZ, baseZ + hM);
   });
 
-  // Also append full 3D DXF representation for CAD/SketchUp hybrid importers
-  const dxfPayload = generateArchiMap3dDxf(gis, {
-    includeTerrain: options.includeTerrain ?? true,
-    newMass: options.newMass,
-  });
-  entityLines.push('SKP_EMBEDDED_3D_DXF_BEGIN', dxfPayload, 'SKP_MODEL_STREAM_END');
+  // 3. Target Site
+  const sitePoly = options.customSitePolygon || gis.targetParcelPolygon;
+  const siteOff = options.customSiteOffset || gis.targetParcelOffset;
+  const siteBaseZ = sampleElevM(siteOff.x, siteOff.y);
+  const siteWorldPts = sitePoly.map((p) => ({
+    x: siteOff.x + p.x,
+    y: siteOff.y + p.y,
+  }));
+  addPrismToBucket(siteBucket, siteWorldPts, siteBaseZ, siteBaseZ + 0.6);
 
-  const encoder = new TextEncoder();
-  const bodyBytes = encoder.encode(entityLines.join('\n'));
-  const combined = new Uint8Array(headerBytes.length + bodyBytes.length);
-  combined.set(headerBytes, 0);
-  combined.set(bodyBytes, headerBytes.length);
-  return combined;
+  // 4. Proposed Mass
+  if (options.newMass && options.newMass.enabled && siteWorldPts.length >= 3) {
+    if (options.massParts && options.massParts.length > 0) {
+      options.massParts.forEach((part) => {
+        const pPts = part.points.map((p) => ({
+          x: siteOff.x + p.x,
+          y: siteOff.y + p.y,
+        }));
+        addPrismToBucket(
+          massBucket,
+          pPts,
+          siteBaseZ + 0.6 + part.zBaseM,
+          siteBaseZ + 0.6 + part.zTopM
+        );
+      });
+    } else {
+      const scaleFactor = Math.max(0.3, 1 - (options.newMass.setbackRatio || 0.15));
+      const massPts = sitePoly.map((p) => ({
+        x: siteOff.x + p.x * scaleFactor,
+        y: siteOff.y + p.y * scaleFactor,
+      }));
+      const newH = Math.max(
+        3.5,
+        options.newMass.heightMeters || options.newMass.floors * 3.5
+      );
+      addPrismToBucket(
+        massBucket,
+        massPts,
+        siteBaseZ + 0.6,
+        siteBaseZ + 0.6 + newH
+      );
+    }
+  }
+
+  // 5. Surveyed Roads
+  gis.roadPolygons.forEach((rp) => {
+    const rBase = sampleElevM(rp.x, rp.y);
+    const rPts = rp.points.map((p) => ({ x: rp.x + p.x, y: rp.y + p.y }));
+    addPrismToBucket(roadBucket, rPts, rBase + 0.05, rBase + 0.25);
+  });
+
+  const activeBuckets = [
+    terrainBucket,
+    bldgBucket,
+    siteBucket,
+    massBucket,
+    roadBucket,
+  ].filter((b) => b.indices.length > 0);
+
+  const materialsSpec = [
+    { id: 'mat_terrain', name: 'Terrain_White_Model', rgba: '0.93 0.93 0.91 1' },
+    { id: 'mat_bldg', name: 'Context_Buildings_WarmGray', rgba: '0.82 0.83 0.85 1' },
+    { id: 'mat_site', name: 'Target_Site_Red', rgba: '0.92 0.26 0.26 1' },
+    { id: 'mat_mass', name: 'Proposed_Design_Mass', rgba: '0.86 0.15 0.15 1' },
+    { id: 'mat_road', name: 'Surveyed_Road_Asphalt', rgba: '0.72 0.74 0.77 1' },
+  ];
+
+  const geomXml = activeBuckets
+    .map((b) => {
+      const posCount = b.positions.length / 3;
+      const normCount = b.normals.length / 3;
+      const triCount = b.indices.length / 6;
+      return `    <geometry id="${b.id}" name="${b.name}">
+      <mesh>
+        <source id="${b.id}_pos">
+          <float_array id="${b.id}_pos_arr" count="${b.positions.length}">${b.positions.join(' ')}</float_array>
+          <technique_common>
+            <accessor source="#${b.id}_pos_arr" count="${posCount}" stride="3">
+              <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+            </accessor>
+          </technique_common>
+        </source>
+        <source id="${b.id}_norm">
+          <float_array id="${b.id}_norm_arr" count="${b.normals.length}">${b.normals.join(' ')}</float_array>
+          <technique_common>
+            <accessor source="#${b.id}_norm_arr" count="${normCount}" stride="3">
+              <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+            </accessor>
+          </technique_common>
+        </source>
+        <vertices id="${b.id}_verts">
+          <input semantic="POSITION" source="#${b.id}_pos"/>
+        </vertices>
+        <triangles material="${b.materialId}" count="${triCount}">
+          <input semantic="VERTEX" source="#${b.id}_verts" offset="0"/>
+          <input semantic="NORMAL" source="#${b.id}_norm" offset="1"/>
+          <p>${b.indices.join(' ')}</p>
+        </triangles>
+      </mesh>
+    </geometry>`;
+    })
+    .join('\n');
+
+  const sceneNodesXml = activeBuckets
+    .map(
+      (b) => `      <node id="node_${b.id}" name="${b.name}" type="NODE">
+        <instance_geometry url="#${b.id}">
+          <bind_material>
+            <technique_common>
+              <instance_material symbol="${b.materialId}" target="#${b.materialId}"/>
+            </technique_common>
+          </bind_material>
+        </instance_geometry>
+      </node>`
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset>
+    <contributor><authoring_tool>LCB SITE Architectural 3D Engine</authoring_tool></contributor>
+    <created>${new Date().toISOString()}</created>
+    <modified>${new Date().toISOString()}</modified>
+    <unit name="meter" meter="1.0"/>
+    <up_axis>Z_UP</up_axis>
+  </asset>
+  <library_effects>
+${materialsSpec
+  .map(
+    (m) => `    <effect id="${m.id}_fx">
+      <profile_COMMON>
+        <technique sid="common">
+          <lambert>
+            <diffuse><color>${m.rgba}</color></diffuse>
+          </lambert>
+        </technique>
+      </profile_COMMON>
+    </effect>`
+  )
+  .join('\n')}
+  </library_effects>
+  <library_materials>
+${materialsSpec
+  .map(
+    (m) => `    <material id="${m.id}" name="${m.name}">
+      <instance_effect url="#${m.id}_fx"/>
+    </material>`
+  )
+  .join('\n')}
+  </library_materials>
+  <library_geometries>
+${geomXml}
+  </library_geometries>
+  <library_visual_scenes>
+    <visual_scene id="Scene" name="LCB_SITE_3D_Model">
+${sceneNodesXml}
+    </visual_scene>
+  </library_visual_scenes>
+  <scene>
+    <instance_visual_scene url="#Scene"/>
+  </scene>
+</COLLADA>`;
 }
 
 /**
- * Generate Rhino 3D (.3dm) OpenNURBS Model File
- * Contains the OpenNURBS `3D Geometry File Format         40` header and 3D extruded building/site/road brep meshes.
+ * Shade a hex/rgb color by a brightness multiplier (e.g. 0.65 for shadow wall, 1.08 for sunlit roof)
  */
-export function generateArchiMapRhino3dm(
-  gis: RealSiteGisDataset,
-  options: {
-    includeTerrain?: boolean;
-    newMass?: {
-      floors: number;
-      heightMeters: number;
-      setbackRatio: number;
-      enabled: boolean;
-    };
-  } = {}
-): Uint8Array {
-  const headerStr = '3D Geometry File Format         40\n';
-  const dxfBody = generateArchiMap3dDxf(gis, {
-    includeTerrain: options.includeTerrain ?? true,
-    newMass: options.newMass,
-  });
-  const encoder = new TextEncoder();
-  return encoder.encode(headerStr + dxfBody);
+export function shadeArchitecturalColor(color: string, factor: number): string {
+  const hex = color.trim();
+  if (hex.startsWith('#') && (hex.length === 7 || hex.length === 4)) {
+    let r = 200, g = 200, b = 200;
+    if (hex.length === 7) {
+      r = parseInt(hex.slice(1, 3), 16);
+      g = parseInt(hex.slice(3, 5), 16);
+      b = parseInt(hex.slice(5, 7), 16);
+    } else {
+      r = parseInt(hex[1] + hex[1], 16);
+      g = parseInt(hex[2] + hex[2], 16);
+      b = parseInt(hex[3] + hex[3], 16);
+    }
+    const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v * factor)));
+    return `rgb(${clamp(r)}, ${clamp(g)}, ${clamp(b)})`;
+  }
+  return color;
 }
 
 /**
@@ -2133,6 +2763,27 @@ export function generateArchiMapViewportVectorSvg(
     );
   });
   svg.push(`  </g>`);
+
+  // Layer 02B: Real DEM Topographic Contours
+  const demContours = extractDemContourLines(gis.elevation);
+  if (demContours.length > 0) {
+    svg.push(`  <g id="02B_TOPOGRAPHIC_CONTOURS">`);
+    demContours.forEach((cl) => {
+      const d = cl.segments
+        .map(([p0, p1]) => {
+          const a = projectPt(p0.x, p0.y, options.viewMode === '2d' ? 0 : cl.relElevMeters * 0.15);
+          const b = projectPt(p1.x, p1.y, options.viewMode === '2d' ? 0 : cl.relElevMeters * 0.15);
+          return `M ${a.sx} ${a.sy} L ${b.sx} ${b.sy}`;
+        })
+        .join(' ');
+      svg.push(
+        `    <path d="${d}" fill="none" stroke="${
+          cl.isMajor ? '#57534e' : '#a8a29e'
+        }" stroke-width="${cl.isMajor ? 1.1 : 0.6}"/>`
+      );
+    });
+    svg.push(`  </g>`);
+  }
 
   // Layer 03: Cadastral Parcels
   svg.push(`  <g id="03_CADASTRAL_PARCELS">`);

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   ArchiEnvAnalysisId,
   ARCHIMAP_17_ENV_ANALYSES,
@@ -7,16 +8,19 @@ import {
   computeBuildingShadowOffset,
   computeEnvironmentalAnalysisGrid,
   computeSiteSectionProfile,
+  computeSolarInfringementImpact,
   computeSolarPosition,
   computeViewshedPolygon,
+  extractDemContourLines,
   generateArchiMap3dDxf,
   generateArchiMap3dObj,
   generateArchiMap3dStl,
-  generateArchiMapRhino3dm,
-  generateArchiMapSketchUpSkp,
+  generateArchiMapSketchUpColladaDae,
   generateArchiMapViewportVectorSvg,
   generateLaserCuttingSvg,
+  generateSketchUpRubyScript,
   projectSkyDomeTo2D,
+  shadeArchitecturalColor,
 } from '../utils/archimapEngine';
 import {
   RealGisBuilding,
@@ -24,9 +28,47 @@ import {
   RealSiteGisDataset,
   fetchRealSiteGisData,
   getCachedOrFallbackGisData,
+  getCustomTargetParcelsForCoord,
   isPointInPolygon,
+  mergeParcelsIntoTargetSite,
+  setCustomTargetParcelsForCoord,
 } from '../utils/realGisFetcher';
 import { generateSiteDiaDxfContent } from '../utils/sitediaPlates';
+import {
+  BuildingProgramUse,
+  DesignAlternativeSpec,
+  MASS_TYPOLOGY_META,
+  MassTypology,
+  PROGRAM_USE_META,
+  buildDefaultDesignAlternatives,
+  computeParkingAndFeasibility,
+  evaluateRoadFrontageCode,
+  generateMassingVolumes,
+  generateSiteLedgersCsv,
+  resolveMunicipalZoningLimits,
+} from '../utils/koreanBuildingCodeEngine';
+import {
+  BuildingHubTitleRecord,
+  ParsedPnuCode,
+  RealLandTradeRecord,
+  fetchBuildingHubLedgerByPnu,
+  fetchRecentRealTradesBySigungu,
+  fetchVWorldPnuAtCoord,
+  getSavedDataGoKrApiKey,
+  saveDataGoKrApiKey,
+} from '../utils/publicDataEnricher';
+import { generateNativeRhino3dmBinary } from '../utils/rhino3dmExporter';
+import {
+  EvaluatedAltSummary,
+  generateMultiPageSiteAnalysisPdf,
+} from '../utils/pdfReportGenerator';
+import { stitchSatelliteUnderlayDataUrl } from '../utils/vworldUnderlayStitcher';
+import {
+  SiteRealClimateSummary,
+  fetchRealKoreaSiteClimate,
+} from '../utils/koreaClimateFetcher';
+
+const ThreeSiteViewport = lazy(() => import('./ThreeSiteViewport'));
 
 export type BuildingColorMode =
   | 'style'
@@ -50,12 +92,10 @@ export type ParcelColorMode =
 
 export type RightDockTab =
   | 'diagram'
-  | 'explode'
-  | 'ratios'
+  | 'feasibility'
   | 'analysis'
-  | 'laser'
   | 'section'
-  | 'report';
+  | 'explode';
 
 interface StylePreset {
   id: string;
@@ -157,6 +197,8 @@ interface ArchiMapStudioProps {
   address: string;
   lat: number;
   lng: number;
+  radiusMeters?: 250 | 500 | 1000;
+  onChangeRadiusMeters?: (r: 250 | 500 | 1000) => void;
   underlayDataUrl?: string;
   onOpenMapModal: () => void;
   onSwitchToVectorStudio: () => void;
@@ -166,6 +208,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   address,
   lat,
   lng,
+  radiusMeters: externalRadius,
+  onChangeRadiusMeters,
   underlayDataUrl,
   onOpenMapModal,
   onSwitchToVectorStudio,
@@ -178,7 +222,12 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   const [areaShape, setAreaShape] = useState<'circle' | 'rect' | 'polygon'>(
     'circle'
   );
-  const [radiusMeters, setRadiusMeters] = useState<250 | 500 | 1000>(250);
+  const [localRadius, setLocalRadius] = useState<250 | 500 | 1000>(250);
+  const radiusMeters = externalRadius ?? localRadius;
+  const setRadiusMeters = (r: 250 | 500 | 1000) => {
+    setLocalRadius(r);
+    onChangeRadiusMeters?.(r);
+  };
 
   // Date & Time Solar Controller
   const [periodMode, setPeriodMode] = useState<'year' | 'month' | 'day'>('day');
@@ -189,28 +238,89 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   const [solarDay, setSolarDay] = useState<number>(22);
   const [solarHour, setSolarHour] = useState<number>(14.5); // 14:30
 
-  // 2D / 3D View & Camera
-  const [viewMode, setViewMode] = useState<'2d' | '3d-iso' | '3d-explode'>(
-    '3d-iso'
-  );
+  // 2D / 3D View & Camera (`3d-webgl` Three.js real-time shadow mode added!)
+  const [viewMode, setViewMode] = useState<
+    '2d' | '3d-iso' | '3d-webgl' | '3d-explode'
+  >('3d-webgl');
   const [camYawDeg, setCamYawDeg] = useState<number>(38);
   const [camPitchDeg, setCamPitchDeg] = useState<number>(54);
   const [zoom3d, setZoom3d] = useState<number>(1.0);
   const [explodeGapM, setExplodeGapM] = useState<number>(4.5);
 
-  // New Proposed Design Mass Simulation (신축 계획 매스 볼륨 시뮬레이션)
+  // New Proposed Design Mass Simulation (5대 매스 프리셋 + 용도 + Alt A/B/C 스터디)
   const [enableNewMass, setEnableNewMass] = useState<boolean>(true);
   const [showLegalEnvelope, setShowLegalEnvelope] = useState<boolean>(true);
+  const [massTypology, setMassTypology] = useState<MassTypology>('podium-tower');
+  const [programUse, setProgramUse] = useState<BuildingProgramUse>('mixed');
   const [newMassFloors, setNewMassFloors] = useState<number>(7);
   const [newMassHeightM, setNewMassHeightM] = useState<number>(24.5);
   const [newMassSetbackRatio, setNewMassSetbackRatio] = useState<number>(0.15); // 이격거리 비율
+  const [massRotationDeg, setMassRotationDeg] = useState<number>(0); // 매스 방위각 회전 (-90~+90°)
+  const [massOffsetXM, setMassOffsetXM] = useState<number>(0); // 동서 배치 이동 (m)
+  const [massOffsetYM, setMassOffsetYM] = useState<number>(0); // 남북 배치 이동 (m)
   const [showNorthSlant, setShowNorthSlant] = useState<boolean>(true); // 정북방향 일조권 사선제한 엔벨로프
+  const [highlightSolarImpact, setHighlightSolarImpact] = useState<boolean>(true); // 인접 건물 동지 일조침해 강조
+  const [siteClimate, setSiteClimate] = useState<SiteRealClimateSummary | null>(
+    null
+  );
+  const [collapseLeft, setCollapseLeft] = useState<boolean>(false);
+  const [collapseRight, setCollapseRight] = useState<boolean>(false);
+  const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
 
-  // Multi-Parcel Combined Site Selection (다중 필지 합필)
-  const [combinedParcels, setCombinedParcels] = useState<RealGisParcel[]>([]);
+  // Alt A / B / C Alternatives & Pro-Forma Financial Parameters
+  const [activeAltId, setActiveAltId] = useState<'alt-a' | 'alt-b' | 'alt-c'>('alt-b');
+  const [designAlts, setDesignAlts] = useState<DesignAlternativeSpec[]>(() =>
+    buildDefaultDesignAlternatives(resolveMunicipalZoningLimits(address, ''))
+  );
+  const [marketLandMultiplier, setMarketLandMultiplier] = useState<number>(1.8);
+  const [costPerPyeongManwon, setCostPerPyeongManwon] = useState<number>(760);
+  const [salePerPyeongManwon, setSalePerPyeongManwon] = useState<number>(2500);
+
+  // MOLIT Building HUB (`건축HUB 표제부`) & Real Transaction (`국토부 실거래가`) State
+  const [parsedPnu, setParsedPnu] = useState<ParsedPnuCode | null>(null);
+  const [dataGoKrKey, setDataGoKrKey] = useState<string>(() =>
+    getSavedDataGoKrApiKey()
+  );
+  const [showApiKeyBox, setShowApiKeyBox] = useState<boolean>(false);
+  const [ledgerRecords, setLedgerRecords] = useState<BuildingHubTitleRecord[]>([]);
+  const [tradeRecords, setTradeRecords] = useState<RealLandTradeRecord[]>([]);
+  const [medianTradePyeongManwon, setMedianTradePyeongManwon] = useState<number>(0);
+  const [isFetchingPublicData, setIsFetchingPublicData] = useState<boolean>(false);
+  const [publicDataMsg, setPublicDataMsg] = useState<string>('');
+
+  // Async Binary Export Status (.3DM WASM & 8p PDF Booklet) + Studio Toast + Solar Timelapse
+  const [isGenerating3dm, setIsGenerating3dm] = useState<boolean>(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
+  const [isPlayingSolar, setIsPlayingSolar] = useState<boolean>(false);
+  const [studioToast, setStudioToast] = useState<string | null>(null);
+  const [autoUnderlayUrl, setAutoUnderlayUrl] = useState<string | undefined>(
+    undefined
+  );
+
+  const notifyStudio = (msg: string) => {
+    setStudioToast(msg);
+    setTimeout(() => {
+      setStudioToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  // Multi-Parcel Combined Site Selection (다중 필지 합필 — 전역 상태 연동)
+  const [combinedParcels, setCombinedParcels] = useState<RealGisParcel[]>(() =>
+    getCustomTargetParcelsForCoord(lat, lng)
+  );
+  const updateCombinedParcels = (
+    updater: (prev: RealGisParcel[]) => RealGisParcel[]
+  ) => {
+    setCombinedParcels((prev) => {
+      const next = updater(prev);
+      setCustomTargetParcelsForCoord(lat, lng, next);
+      return next;
+    });
+  };
 
   // Dragging interaction state for 3D Orbiting
   const isDraggingOrbitRef = useRef<boolean>(false);
+  const didDragOrbitRef = useRef<boolean>(false);
   const dragStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragStartAnglesRef = useRef<{ yaw: number; pitch: number }>({ yaw: 38, pitch: 54 });
 
@@ -264,17 +374,45 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     null
   );
 
-  // Load VWorld underlay image if available
+  const effectiveUnderlayUrl = underlayDataUrl || autoUnderlayUrl;
+
+  // Auto-stitch satellite aerial imagery when `항공사진 켬` is clicked even before MapModal capture!
   useEffect(() => {
-    if (!underlayDataUrl) {
+    if (!showUnderlay || underlayDataUrl) return;
+    let cancelled = false;
+    stitchSatelliteUnderlayDataUrl(lat, lng, radiusMeters).then((url) => {
+      if (!cancelled && url) {
+        setAutoUnderlayUrl(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showUnderlay, underlayDataUrl, lat, lng, radiusMeters]);
+
+  // Load VWorld / Stitched satellite underlay image into HTMLImageElement for 2D Canvas
+  useEffect(() => {
+    if (!effectiveUnderlayUrl) {
       setUnderlayImg(null);
       return;
     }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => setUnderlayImg(img);
-    img.src = underlayDataUrl;
-  }, [underlayDataUrl]);
+    img.src = effectiveUnderlayUrl;
+  }, [effectiveUnderlayUrl]);
+
+  // Solar Diurnal Timelapse Animation (`▶ 일출~일몰 재생`: sweeps 06:30 -> 18:30 smoothly)
+  useEffect(() => {
+    if (!isPlayingSolar) return;
+    const timer = window.setInterval(() => {
+      setSolarHour((prev) => {
+        const next = +(prev + 0.15).toFixed(2);
+        return next > 18.5 ? 6.5 : next;
+      });
+    }, 85);
+    return () => window.clearInterval(timer);
+  }, [isPlayingSolar]);
 
   // Fetch Real Korean GIS Dataset (NSDI dt_d198 + dt_d194 + NGII roadface/DEM + VWorld + OSM)
   const triggerGisFetch = () => {
@@ -288,7 +426,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   useEffect(() => {
     let mounted = true;
     setIsLoadingGis(true);
-    setCombinedParcels([]);
+    setCombinedParcels(getCustomTargetParcelsForCoord(lat, lng));
     fetchRealSiteGisData(lat, lng, radiusMeters).then((ds) => {
       if (mounted) {
         setGisVersion((v) => v + 1);
@@ -309,123 +447,153 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   const gis: RealSiteGisDataset = useMemo(
     () => getCachedOrFallbackGisData(lat, lng, radiusMeters),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lat, lng, radiusMeters, gisVersion]
+    [lat, lng, radiusMeters, gisVersion, combinedParcels]
   );
 
-  // Active Target Site (Supports single parcel OR multi-parcel 합필!)
+  // Active Target Site (Supports single parcel OR true boundary-merged multi-parcel 합필!)
   const activeTargetSite = useMemo(() => {
-    if (combinedParcels.length === 0) {
-      return {
-        polygon: gis.targetParcelPolygon,
-        offset: gis.targetParcelOffset,
-        areaSqm: gis.targetSiteAreaSqm,
-        jibunLabel: gis.targetJibun || '대상지',
-        avgPrice:
-          gis.targetOfficialPricePerSqm ||
-          selectedParcel?.officialPricePerSqm ||
-          0,
-        parcelCount: 1,
-      };
+    if (combinedParcels.length > 0) {
+      const merged = mergeParcelsIntoTargetSite(combinedParcels);
+      if (merged) {
+        return {
+          polygon: merged.polygon,
+          offset: merged.offset,
+          areaSqm: merged.areaSqm,
+          jibunLabel: merged.jibunLabel,
+          avgPrice: merged.avgPrice,
+          parcelCount: merged.parcelCount,
+        };
+      }
     }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let totalArea = 0;
-    let weightedPriceSum = 0;
-
-    combinedParcels.forEach((p) => {
-      totalArea += p.areaSqm || 200;
-      weightedPriceSum +=
-        (p.officialPricePerSqm || 0) * (p.areaSqm || 0);
-      p.points.forEach((pt) => {
-        const wx = p.x + pt.x;
-        const wy = p.y + pt.y;
-        if (wx < minX) minX = wx;
-        if (wx > maxX) maxX = wx;
-        if (wy < minY) minY = wy;
-        if (wy > maxY) maxY = wy;
-      });
-    });
-
-    if (!Number.isFinite(minX)) {
-      return {
-        polygon: gis.targetParcelPolygon,
-        offset: gis.targetParcelOffset,
-        areaSqm: gis.targetSiteAreaSqm,
-        jibunLabel: gis.targetJibun || '대상지',
-        avgPrice: 0,
-        parcelCount: 1,
-      };
-    }
-
-    const cx = +((minX + maxX) / 2).toFixed(1);
-    const cy = +((minY + maxY) / 2).toFixed(1);
-    const hw = Math.max(12, +((maxX - minX) / 2).toFixed(1));
-    const hh = Math.max(12, +((maxY - minY) / 2).toFixed(1));
-
-    const polygon =
-      combinedParcels.length === 1
-        ? combinedParcels[0].points
-        : [
-            { x: -hw, y: -hh },
-            { x: hw, y: -hh },
-            { x: hw, y: hh },
-            { x: -hw, y: hh },
-          ];
-    const offset =
-      combinedParcels.length === 1
-        ? { x: combinedParcels[0].x, y: combinedParcels[0].y }
-        : { x: cx, y: cy };
-
     return {
-      polygon,
-      offset,
-      areaSqm: Math.round(totalArea),
-      jibunLabel:
-        combinedParcels.length === 1
-          ? combinedParcels[0].jibun
-          : `${combinedParcels[0].jibun} 외 ${combinedParcels.length - 1}필지 합필`,
-      avgPrice: Math.round(weightedPriceSum / Math.max(1, totalArea)),
-      parcelCount: combinedParcels.length,
+      polygon: gis.targetParcelPolygon,
+      offset: gis.targetParcelOffset,
+      areaSqm: gis.targetSiteAreaSqm,
+      jibunLabel: gis.targetJibun || '대상지',
+      avgPrice:
+        gis.targetOfficialPricePerSqm ||
+        selectedParcel?.officialPricePerSqm ||
+        0,
+      parcelCount: gis.targetSubParcels?.length || 1,
     };
   }, [gis, combinedParcels, selectedParcel]);
 
-  // Live Proposed Design Mass Legal & Volume Metrics (건폐율 / 용적률 / 연면적 / 법정한도 비교)
+  // Auto-resolve exact 19-digit PNU from VWorld + 365-day ERA5 Real Climate & Wind Rose whenever coordinates change
+  useEffect(() => {
+    let cancelled = false;
+    setLedgerRecords([]);
+    setTradeRecords([]);
+    setMedianTradePyeongManwon(0);
+    setPublicDataMsg('');
+    fetchVWorldPnuAtCoord(lat, lng).then((pnuInfo) => {
+      if (!cancelled) setParsedPnu(pnuInfo);
+    });
+    fetchRealKoreaSiteClimate(lat, lng).then((clim) => {
+      if (!cancelled) setSiteClimate(clim);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lat, lng]);
+
+  // Municipal Zoning Ordinance Rule (서울·부산·창원 등 13개 권역 조례 vs 국토법 시행령 자동 매칭)
+  const zoningRule = useMemo(
+    () => resolveMunicipalZoningLimits(address, gis.targetZoningName),
+    [address, gis.targetZoningName]
+  );
+
+  // Refresh default Alt A / B / C presets when target site zoning changes
+  useEffect(() => {
+    const freshAlts = buildDefaultDesignAlternatives(zoningRule);
+    setDesignAlts(freshAlts);
+  }, [zoningRule.zoningKey, zoningRule.municipalityName]);
+
+  const handleSelectDesignAlt = (alt: DesignAlternativeSpec) => {
+    setActiveAltId(alt.id);
+    setMassTypology(alt.typology);
+    setProgramUse(alt.programUse);
+    setNewMassFloors(alt.floors);
+    setNewMassHeightM(alt.heightMeters);
+    setNewMassSetbackRatio(alt.setbackRatio);
+    setMassRotationDeg(alt.rotationDeg || 0);
+    setMassOffsetXM(alt.offsetXM || 0);
+    setMassOffsetYM(alt.offsetYM || 0);
+    setEnableNewMass(true);
+  };
+
+  const handleSaveCurrentToActiveAlt = () => {
+    setDesignAlts((prev) =>
+      prev.map((a) =>
+        a.id === activeAltId
+          ? {
+              ...a,
+              typology: massTypology,
+              programUse,
+              floors: newMassFloors,
+              heightMeters: newMassHeightM,
+              setbackRatio: newMassSetbackRatio,
+              rotationDeg: massRotationDeg,
+              offsetXM: massOffsetXM,
+              offsetYM: massOffsetYM,
+            }
+          : a
+      )
+    );
+    notifyStudio(`${activeAltId.toUpperCase()} 대안에 현재 배치·층수가 저장되었습니다.`);
+  };
+
+  // 5-Typology Multi-Part 3D Massing Volumes (`block`, `podium-tower`, `courtyard`, `l-wing`, `stepped-solar`)
+  const generatedMass = useMemo(
+    () =>
+      generateMassingVolumes({
+        sitePolygon: activeTargetSite.polygon,
+        siteAreaSqm: Math.max(50, activeTargetSite.areaSqm),
+        pxPerMeter: gis.pxPerMeter || 1.8,
+        typology: massTypology,
+        floors: newMassFloors,
+        heightMeters: newMassHeightM,
+        setbackRatio: newMassSetbackRatio,
+        isResidentialZone: zoningRule.isResidentialZone,
+        rotationDeg: massRotationDeg,
+        offsetXM: massOffsetXM,
+        offsetYM: massOffsetYM,
+      }),
+    [
+      activeTargetSite.polygon,
+      activeTargetSite.areaSqm,
+      gis.pxPerMeter,
+      massTypology,
+      newMassFloors,
+      newMassHeightM,
+      newMassSetbackRatio,
+      zoningRule.isResidentialZone,
+      massRotationDeg,
+      massOffsetXM,
+      massOffsetYM,
+    ]
+  );
+
+  // Live Proposed Design Mass Legal & Volume Metrics (조례 건폐율·용적률 & 국토법 상한 동시 판별)
   const newMassMetrics = useMemo(() => {
     const siteArea = Math.max(50, activeTargetSite.areaSqm);
-    const scaleFactor = Math.max(0.3, 1 - (newMassSetbackRatio || 0.15));
-    const bcrRatio = +(scaleFactor * scaleFactor * 0.86).toFixed(3);
-    const footprintSqm = Math.round(siteArea * bcrRatio);
-    const gfaSqm = Math.round(footprintSqm * newMassFloors);
+    const footprintSqm = generatedMass.maxFootprintSqm;
+    const gfaSqm = generatedMass.aboveGroundGfaSqm;
     const bcrPercent = +((footprintSqm / siteArea) * 100).toFixed(1);
     const farPercent = +((gfaSqm / siteArea) * 100).toFixed(1);
 
-    // 국토계획법 시행령 제84·85조의 용도지역별 '최대' 한도. 실제 상한은 지자체 조례·지구단위계획으로
-    // 이보다 낮은 경우가 많으므로 판정이 아니라 참고값으로만 보여 준다. 용도지역을 모르면 비워 둔다.
     const zName = gis.targetZoningName || '';
-    const LEGAL_MAX: [RegExp, number, number][] = [
-      [/제1종전용주거/, 50, 100], [/제2종전용주거/, 50, 150],
-      [/제1종일반주거/, 60, 200], [/제2종일반주거/, 60, 250], [/제3종일반주거/, 50, 300],
-      [/준주거/, 70, 500],
-      [/중심상업/, 90, 1500], [/일반상업/, 80, 1300], [/근린상업/, 70, 900], [/유통상업/, 80, 1100],
-      [/전용공업/, 70, 300], [/일반공업/, 70, 350], [/준공업/, 70, 400],
-      [/보전녹지/, 20, 80], [/생산녹지/, 20, 100], [/자연녹지/, 20, 100],
-    ];
-    const hit = LEGAL_MAX.find(([re]) => re.test(zName));
-    const legalMaxBcr: number | null = hit ? hit[1] : null;
-    const legalMaxFar: number | null = hit ? hit[2] : null;
+    const legalMaxBcr = zoningRule.ordinanceMaxBcr;
+    const legalMaxFar = zoningRule.ordinanceMaxFar;
 
-    // 정북방향 일조권 사선제한 이격거리 (높이 10m 이하 1.5m, 10m 초과 높이의 1/2)
     const northSetbackRequiredM =
       newMassHeightM <= 10 ? 1.5 : +(newMassHeightM * 0.5).toFixed(1);
 
-    // 법규 최대 볼륨: 대지 면적 × 최대 용적률 ÷ (최대 건폐율 바닥) → 층수, 층고 3.5m 가정
     const envMaxFloors =
-      legalMaxBcr && legalMaxFar ? Math.max(1, Math.floor(legalMaxFar / legalMaxBcr)) : null;
+      legalMaxBcr && legalMaxFar
+        ? Math.max(1, Math.floor(legalMaxFar / Math.max(20, legalMaxBcr * 0.9)))
+        : null;
     const envMaxGfa = legalMaxFar ? Math.round((siteArea * legalMaxFar) / 100) : null;
-    const envAppliesSunCut = /전용주거|일반주거/.test(zName);
+    const envAppliesSunCut = zoningRule.isResidentialZone;
 
     return {
       envMaxFloors,
@@ -438,12 +606,73 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       farPercent,
       legalMaxBcr,
       legalMaxFar,
+      nationalMaxBcr: zoningRule.nationalMaxBcr,
+      nationalMaxFar: zoningRule.nationalMaxFar,
+      ordinanceRef: zoningRule.ordinanceRef,
+      municipalityName: zoningRule.municipalityName,
       zoningName: zName,
       isBcrOk: legalMaxBcr == null ? null : bcrPercent <= legalMaxBcr,
       isFarOk: legalMaxFar == null ? null : farPercent <= legalMaxFar,
       northSetbackRequiredM,
     };
-  }, [activeTargetSite, newMassSetbackRatio, newMassFloors, newMassHeightM, gis.targetZoningName]);
+  }, [
+    activeTargetSite.areaSqm,
+    generatedMass,
+    newMassHeightM,
+    gis.targetZoningName,
+    zoningRule,
+  ]);
+
+  // Statutory Parking, Basement Floors, Elevator/Core & Pro-Forma Feasibility
+  const parkingFeasibility = useMemo(
+    () =>
+      computeParkingAndFeasibility({
+        address,
+        siteAreaSqm: newMassMetrics.siteArea,
+        footprintSqm: newMassMetrics.footprintSqm,
+        aboveGroundGfaSqm: newMassMetrics.gfaSqm,
+        floors: newMassFloors,
+        programUse,
+        officialLandPricePerSqm:
+          activeTargetSite.avgPrice || parsedPnu?.officialPricePerSqm || 0,
+        marketLandMultiplier,
+        constructionCostPerPyeongManwon: costPerPyeongManwon,
+        saleValuePerPyeongManwon: salePerPyeongManwon,
+      }),
+    [
+      address,
+      newMassMetrics.siteArea,
+      newMassMetrics.footprintSqm,
+      newMassMetrics.gfaSqm,
+      newMassFloors,
+      programUse,
+      activeTargetSite.avgPrice,
+      parsedPnu,
+      marketLandMultiplier,
+      costPerPyeongManwon,
+      salePerPyeongManwon,
+    ]
+  );
+
+  const roadFrontageCheck = useMemo(() => {
+    const matchingParcel =
+      selectedParcel ||
+      gis.parcels.find((p) => p.jibun === activeTargetSite.jibunLabel);
+    return evaluateRoadFrontageCode({
+      gis,
+      sitePolygon: activeTargetSite.polygon,
+      siteOffset: activeTargetSite.offset,
+      totalGrossGfaSqm: parkingFeasibility.totalGrossGfaSqm,
+      cadastralRoadSide: matchingParcel?.roadSide,
+    });
+  }, [
+    gis,
+    activeTargetSite.polygon,
+    activeTargetSite.offset,
+    activeTargetSite.jibunLabel,
+    parkingFeasibility.totalGrossGfaSqm,
+    selectedParcel,
+  ]);
 
   const solarPos = useMemo(
     () => computeSolarPosition(lat, solarMonth, solarDay, solarHour),
@@ -470,6 +699,147 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     () => computeSiteSectionProfile(gis, sectionAngleDeg, 315),
     [gis, sectionAngleDeg]
   );
+
+  // Real NGII DEM Contours (Marching Squares)
+  const demContours = useMemo(
+    () => extractDemContourLines(gis.elevation),
+    [gis.elevation]
+  );
+
+  // Winter Solstice Before/After Solar Infringement Impact of Proposed Mass on Neighboring Buildings
+  const solarImpact = useMemo(
+    () =>
+      computeSolarInfringementImpact(gis, {
+        enabled: enableNewMass,
+        floors: newMassFloors,
+        heightMeters: newMassHeightM,
+        setbackRatio: newMassSetbackRatio,
+        sitePolygon: activeTargetSite.polygon,
+        siteOffset: activeTargetSite.offset,
+        massParts: generatedMass.parts,
+      }),
+    [
+      gis,
+      enableNewMass,
+      newMassFloors,
+      newMassHeightM,
+      newMassSetbackRatio,
+      activeTargetSite,
+      generatedMass.parts,
+    ]
+  );
+
+  // Live Quantitative Evaluation of All 3 Alternatives (Alt A / Alt B / Alt C) for Side-by-Side Comparison & PDF Report!
+  const evaluatedAlts = useMemo<EvaluatedAltSummary[]>(() => {
+    const siteArea = Math.max(50, activeTargetSite.areaSqm);
+    return designAlts.map((alt) => {
+      const vol = generateMassingVolumes({
+        sitePolygon: activeTargetSite.polygon,
+        siteAreaSqm: siteArea,
+        pxPerMeter: gis.pxPerMeter || 1.8,
+        typology: alt.typology,
+        floors: alt.floors,
+        heightMeters: alt.heightMeters,
+        setbackRatio: alt.setbackRatio,
+        isResidentialZone: zoningRule.isResidentialZone,
+        rotationDeg: alt.rotationDeg || 0,
+        offsetXM: alt.offsetXM || 0,
+        offsetYM: alt.offsetYM || 0,
+      });
+      const bcrPct = +((vol.maxFootprintSqm / siteArea) * 100).toFixed(1);
+      const farPct = +((vol.aboveGroundGfaSqm / siteArea) * 100).toFixed(1);
+      const isCodeOk =
+        (zoningRule.ordinanceMaxBcr == null || bcrPct <= zoningRule.ordinanceMaxBcr) &&
+        (zoningRule.ordinanceMaxFar == null || farPct <= zoningRule.ordinanceMaxFar);
+      const pf = computeParkingAndFeasibility({
+        address,
+        siteAreaSqm: siteArea,
+        footprintSqm: vol.maxFootprintSqm,
+        aboveGroundGfaSqm: vol.aboveGroundGfaSqm,
+        floors: alt.floors,
+        programUse: alt.programUse,
+        officialLandPricePerSqm:
+          activeTargetSite.avgPrice || parsedPnu?.officialPricePerSqm || 0,
+        marketLandMultiplier,
+        constructionCostPerPyeongManwon: costPerPyeongManwon,
+        saleValuePerPyeongManwon: salePerPyeongManwon,
+      });
+      const sImp = computeSolarInfringementImpact(gis, {
+        enabled: true,
+        floors: alt.floors,
+        heightMeters: alt.heightMeters,
+        setbackRatio: alt.setbackRatio,
+        sitePolygon: activeTargetSite.polygon,
+        siteOffset: activeTargetSite.offset,
+        massParts: vol.parts,
+      });
+      const typMeta = MASS_TYPOLOGY_META.find((m) => m.id === alt.typology);
+      return {
+        id: alt.id,
+        title: alt.title,
+        typologyLabel: typMeta?.labelKo || alt.typology,
+        floors: alt.floors,
+        heightMeters: alt.heightMeters,
+        footprintSqm: vol.maxFootprintSqm,
+        aboveGfaSqm: vol.aboveGroundGfaSqm,
+        bcrPercent: bcrPct,
+        farPercent: farPct,
+        isCodeOk,
+        parkingSpaces: pf.requiredParkingSpaces,
+        basementFloors: pf.basementFloors,
+        infringedCount: sImp.infringedCount,
+        totalCostEok: pf.totalProjectCostEok,
+        roiPercent: pf.roiPercent,
+      };
+    });
+  }, [
+    designAlts,
+    activeTargetSite,
+    gis,
+    zoningRule,
+    address,
+    parsedPnu,
+    marketLandMultiplier,
+    costPerPyeongManwon,
+    salePerPyeongManwon,
+  ]);
+
+  // Handler to query Official MOLIT Building HUB (`건축HUB 표제부`) & Real Land Trades (`실거래가`)
+  const handleQueryKoreaPublicData = async () => {
+    if (!parsedPnu) {
+      setPublicDataMsg('대상 필지의 19자리 PNU 코드를 아직 확인하지 못했습니다.');
+      return;
+    }
+    const trimmedKey = dataGoKrKey.trim();
+    if (!trimmedKey) {
+      setShowApiKeyBox(true);
+      setPublicDataMsg('공공데이터포털(data.go.kr) 일반 인증키를 입력 후 조회해 주세요.');
+      return;
+    }
+    saveDataGoKrApiKey(trimmedKey);
+    setIsFetchingPublicData(true);
+    setPublicDataMsg('국토교통부 건축HUB 표제부 및 실거래가 API 조회 중...');
+    try {
+      const [ledgers, trades] = await Promise.all([
+        fetchBuildingHubLedgerByPnu(parsedPnu, trimmedKey).catch(() => []),
+        fetchRecentRealTradesBySigungu(parsedPnu.sigunguCd, trimmedKey).catch(() => ({
+          records: [],
+          medianPricePerSqmWon: 0,
+          medianPricePerPyeongManwon: 0,
+        })),
+      ]);
+      setLedgerRecords(ledgers);
+      setTradeRecords(trades.records);
+      setMedianTradePyeongManwon(trades.medianPricePerPyeongManwon);
+      setPublicDataMsg(
+        `조회 완료: 표제부 ${ledgers.length}건 · 시군구 최근 토지 실거래 ${trades.records.length}건`
+      );
+    } catch (err: any) {
+      setPublicDataMsg(err?.message || '공공데이터 API 조회 중 오류가 발생했습니다.');
+    } finally {
+      setIsFetchingPublicData(false);
+    }
+  };
 
   // Quantitative Ratios for Ratios & Report Tabs
   const siteStats = useMemo(() => {
@@ -737,13 +1107,32 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       ctx.fill();
       ctx.clip();
     } else {
-      // Draw 3D Base Ground Disc / Plate
+      // Draw 3D Base Ground Plate respecting `areaShape` (Circle | Rectangle | Octagon)
       ctx.beginPath();
-      for (let i = 0; i <= 64; i++) {
-        const a = (i / 64) * Math.PI * 2;
-        const p = projectPt(Math.cos(a) * R, Math.sin(a) * R, 0);
-        if (i === 0) ctx.moveTo(p.sx, p.sy);
-        else ctx.lineTo(p.sx, p.sy);
+      if (areaShape === 'rect') {
+        const corners = [
+          projectPt(-R, -R, 0),
+          projectPt(R, -R, 0),
+          projectPt(R, R, 0),
+          projectPt(-R, R, 0),
+        ];
+        corners.forEach((p, i) =>
+          i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy)
+        );
+      } else if (areaShape === 'polygon') {
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + Math.PI / 8;
+          const p = projectPt(Math.cos(a) * R * 1.04, Math.sin(a) * R * 1.04, 0);
+          if (i === 0) ctx.moveTo(p.sx, p.sy);
+          else ctx.lineTo(p.sx, p.sy);
+        }
+      } else {
+        for (let i = 0; i <= 64; i++) {
+          const a = (i / 64) * Math.PI * 2;
+          const p = projectPt(Math.cos(a) * R, Math.sin(a) * R, 0);
+          if (i === 0) ctx.moveTo(p.sx, p.sy);
+          else ctx.lineTo(p.sx, p.sy);
+        }
       }
       ctx.closePath();
       ctx.fillStyle = stylePreset.areaBg;
@@ -780,25 +1169,34 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       });
     }
 
-    // 2. Terrain Contours
-    if (layerVis.contours && viewMode === '2d') {
+    // 2. Real NGII DEM Topographic Contours (Marching Squares — 2D & 3D)
+    if (layerVis.contours && demContours.length > 0) {
       ctx.save();
-      ctx.strokeStyle = stylePreset.contourColor;
-      ctx.lineWidth = 0.8;
-      ctx.setLineDash([4, 4]);
-      for (let idx = 1; idx <= 6; idx++) {
+      demContours.forEach((cl) => {
         ctx.beginPath();
-        ctx.ellipse(
-          cx - 35 + idx * 14,
-          cy - 25 + idx * 10,
-          R * (1 - idx * 0.12),
-          R * (0.82 - idx * 0.1),
-          0.35,
-          0,
-          Math.PI * 2
-        );
+        const zElev = viewMode === '2d' ? 0 : cl.relElevMeters * 0.15;
+        cl.segments.forEach(([a, b]) => {
+          const pa = projectPt(a.x, a.y, zElev);
+          const pb = projectPt(b.x, b.y, zElev);
+          ctx.moveTo(pa.sx, pa.sy);
+          ctx.lineTo(pb.sx, pb.sy);
+        });
+        ctx.strokeStyle = stylePreset.contourColor;
+        ctx.globalAlpha = cl.isMajor ? 0.85 : 0.45;
+        ctx.lineWidth = cl.isMajor ? 1.25 : 0.65;
+        ctx.setLineDash(cl.isMajor ? [] : [3, 3]);
         ctx.stroke();
-      }
+
+        if (cl.isMajor && viewMode === '2d' && cl.segments.length > 2) {
+          const midSeg = cl.segments[Math.floor(cl.segments.length / 2)][0];
+          const lp = projectPt(midSeg.x, midSeg.y, 0);
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.85;
+          ctx.fillStyle = stylePreset.contourColor;
+          ctx.font = 'bold 8px monospace';
+          ctx.fillText(`${cl.elevMeters}m`, lp.sx + 2, lp.sy - 2);
+        }
+      });
       ctx.restore();
     }
 
@@ -1009,21 +1407,17 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         drawGroundShadowPoly(b.x, b.y, pts, hM);
       });
 
-      // Cast real-time solar shadow for the Proposed New Design Mass too!
-      if (enableNewMass && activeTargetSite.polygon.length >= 3) {
-        const scaleFactor = Math.max(0.3, 1 - (newMassSetbackRatio || 0.15));
-        const newMassLocalPts = activeTargetSite.polygon.map((pt) => ({
-          x: pt.x * scaleFactor,
-          y: pt.y * scaleFactor,
-        }));
-        const newH = Math.max(3.5, newMassHeightM || newMassFloors * 3.5);
+      // Cast real-time solar shadow for all rotated/offset Proposed New Design Mass parts!
+      if (enableNewMass && generatedMass.parts.length > 0) {
         ctx.fillStyle = 'rgba(185, 28, 28, 0.34)';
-        drawGroundShadowPoly(
-          activeTargetSite.offset.x,
-          activeTargetSite.offset.y,
-          newMassLocalPts,
-          newH
-        );
+        generatedMass.parts.forEach((part) => {
+          drawGroundShadowPoly(
+            activeTargetSite.offset.x,
+            activeTargetSite.offset.y,
+            part.points,
+            Math.max(3.2, part.zTopM)
+          );
+        });
       }
 
       ctx.restore();
@@ -1080,9 +1474,21 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         return da - db;
       });
 
+      // Sun direction vector in 2D canvas coords (+X=East, +Y=South) for directional wall shading
+      const sunAzRad = (solarPos.azimuthDeg * Math.PI) / 180;
+      const sunVecX = Math.sin(sunAzRad);
+      const sunVecY = -Math.cos(sunAzRad);
+
       sortedBldgs.forEach((b) => {
         const fill = getBuildingColor(b);
         const isSel = selectedBuilding?.id === b.id;
+        const impactInfo =
+          enableNewMass && highlightSolarImpact
+            ? solarImpact.byBuildingId[b.id]
+            : undefined;
+        const isInfringed = Boolean(impactInfo?.isNewlyInfringed);
+        const hasSolarLoss = Boolean(impactInfo && impactInfo.lossMinutes >= 30);
+
         const pts =
           b.points && b.points.length >= 3
             ? b.points
@@ -1103,62 +1509,111 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           ctx.closePath();
           ctx.fillStyle = fill;
           ctx.fill();
-          ctx.strokeStyle = isSel ? '#dc2626' : stylePreset.bldgStroke;
-          ctx.lineWidth = isSel ? 2.4 : 0.9;
+          ctx.strokeStyle = isSel
+            ? '#dc2626'
+            : isInfringed
+            ? '#ea580c'
+            : hasSolarLoss
+            ? '#f59e0b'
+            : stylePreset.bldgStroke;
+          ctx.lineWidth = isSel ? 2.5 : isInfringed ? 2.2 : hasSolarLoss ? 1.5 : 0.9;
           ctx.stroke();
 
           if (layerVis.bldgLabels && b.w > 18 && b.h > 14) {
-            ctx.fillStyle = '#111827';
+            ctx.fillStyle = isInfringed ? '#9a3412' : '#111827';
             ctx.font = 'bold 8px monospace';
             ctx.textAlign = 'center';
-            const labelText =
-              bldgColorMode === 'b_levels'
-                ? `${b.floors}F`
-                : bldgColorMode === 'b_height'
-                ? `${b.heightMeters}m`
-                : bldgColorMode === 'b_year'
-                ? `${b.year || ''}`
-                : bldgColorMode === 'b_far'
-                ? `${b.farPercent || ''}%`
-                : `${b.floors}F`;
+            const labelText = isInfringed
+              ? `⚠-${impactInfo?.lossMinutes}m`
+              : bldgColorMode === 'b_levels'
+              ? `${b.floors}F`
+              : bldgColorMode === 'b_height'
+              ? `${b.heightMeters}m`
+              : bldgColorMode === 'b_year'
+              ? `${b.year || ''}`
+              : bldgColorMode === 'b_far'
+              ? `${b.farPercent || ''}%`
+              : `${b.floors}F`;
             ctx.fillText(labelText, cx + b.x, cy + b.y + 3);
           }
         } else if (viewMode === '3d-iso') {
-          // 3D Extruded Mass
+          // 3D Extruded Mass with Directional Sun Wall Shading
           const hM = Math.max(3.3, b.heightMeters || b.floors * 3.3);
           const baseProj = pts.map((pt) => projectPt(b.x + pt.x, b.y + pt.y, 0));
           const topProj = pts.map((pt) =>
             projectPt(b.x + pt.x, b.y + pt.y, hM)
           );
 
-          // Side walls
+          // Side walls with outward normal sun dot-product shading
           for (let i = 0; i < pts.length; i++) {
             const next = (i + 1) % pts.length;
+            const ex = pts[next].x - pts[i].x;
+            const ey = pts[next].y - pts[i].y;
+            const eLen = Math.hypot(ex, ey) || 1;
+            // Outward normal candidate (check against centroid 0,0)
+            let nx = ey / eLen;
+            let ny = -ex / eLen;
+            const midX = (pts[i].x + pts[next].x) * 0.5;
+            const midY = (pts[i].y + pts[next].y) * 0.5;
+            if (nx * midX + ny * midY < 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+            const sunDot = nx * sunVecX + ny * sunVecY;
+            const shadeFactor = solarPos.isDaylight
+              ? 0.76 + sunDot * 0.2
+              : 0.68;
+
             ctx.beginPath();
             ctx.moveTo(baseProj[i].sx, baseProj[i].sy);
             ctx.lineTo(baseProj[next].sx, baseProj[next].sy);
             ctx.lineTo(topProj[next].sx, topProj[next].sy);
             ctx.lineTo(topProj[i].sx, topProj[i].sy);
             ctx.closePath();
-            ctx.fillStyle = fill;
+            ctx.fillStyle = shadeArchitecturalColor(fill, shadeFactor);
             ctx.fill();
-            ctx.strokeStyle = isSel ? '#dc2626' : 'rgba(17,24,39,0.55)';
-            ctx.lineWidth = isSel ? 1.5 : 0.6;
+            ctx.strokeStyle = isSel
+              ? '#dc2626'
+              : isInfringed
+              ? '#ea580c'
+              : 'rgba(17,24,39,0.52)';
+            ctx.lineWidth = isSel ? 1.6 : isInfringed ? 1.4 : 0.55;
             ctx.stroke();
           }
 
-          // Roof polygon
+          // Roof polygon (brightest sunlit top face)
           ctx.beginPath();
           topProj.forEach((p, idx) => {
             if (idx === 0) ctx.moveTo(p.sx, p.sy);
             else ctx.lineTo(p.sx, p.sy);
           });
           ctx.closePath();
-          ctx.fillStyle = fill;
+          ctx.fillStyle = shadeArchitecturalColor(
+            fill,
+            solarPos.isDaylight ? 1.05 : 0.85
+          );
           ctx.fill();
-          ctx.strokeStyle = isSel ? '#dc2626' : '#111827';
-          ctx.lineWidth = isSel ? 2 : 0.9;
+          ctx.strokeStyle = isSel
+            ? '#dc2626'
+            : isInfringed
+            ? '#ea580c'
+            : hasSolarLoss
+            ? '#f59e0b'
+            : '#111827';
+          ctx.lineWidth = isSel ? 2.2 : isInfringed ? 2.1 : 0.9;
           ctx.stroke();
+
+          if (isInfringed && impactInfo) {
+            const roofCenter = projectPt(b.x, b.y, hM + 1.5);
+            ctx.save();
+            ctx.fillStyle = 'rgba(154, 52, 18, 0.92)';
+            ctx.fillRect(roofCenter.sx - 28, roofCenter.sy - 9, 56, 13);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 8px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(`⚠ -${impactInfo.lossMinutes}분`, roofCenter.sx, roofCenter.sy);
+            ctx.restore();
+          }
         } else {
           // 3D Exploded Floor-by-Floor Diagram (`3d-explode`)
           const floors = Math.min(15, Math.max(1, b.floors));
@@ -1177,76 +1632,130 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             ctx.globalAlpha = 0.82;
             ctx.fill();
             ctx.globalAlpha = 1;
-            ctx.strokeStyle = isSel ? '#dc2626' : '#111827';
-            ctx.lineWidth = 0.75;
+            ctx.strokeStyle = isSel
+              ? '#dc2626'
+              : isInfringed
+              ? '#ea580c'
+              : '#111827';
+            ctx.lineWidth = isSel || isInfringed ? 1.4 : 0.75;
             ctx.stroke();
           }
         }
       });
 
-      // 8-B. Proposed New Design Mass (신축 계획 매스 3D 렌더링 + 정북 일조권 사선제한 엔벨로프)
+      // 8-A. Proposed New Design Mass in 2D Site Plan (회전·배치 이동된 실제 건축면적 발자국 작도!)
+      if (
+        enableNewMass &&
+        viewMode === '2d' &&
+        generatedMass.parts.length > 0
+      ) {
+        const siteCx = activeTargetSite.offset.x;
+        const siteCy = activeTargetSite.offset.y;
+        ctx.save();
+        generatedMass.parts.forEach((part) => {
+          ctx.beginPath();
+          part.points.forEach((pt, idx) => {
+            const p = projectPt(siteCx + pt.x, siteCy + pt.y, 0);
+            if (idx === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          });
+          ctx.closePath();
+          ctx.fillStyle =
+            part.role === 'podium'
+              ? 'rgba(249, 115, 22, 0.62)'
+              : 'rgba(220, 38, 38, 0.72)';
+          ctx.fill();
+          ctx.strokeStyle = '#7f1d1d';
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+        });
+        const labelPt = projectPt(siteCx, siteCy, 0);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `신축 ${newMassFloors}F (${newMassMetrics.farPercent}%)`,
+          labelPt.sx,
+          labelPt.sy + 3
+        );
+        ctx.restore();
+      }
+
+      // 8-B. Proposed New Design Mass (5대 매스 프리셋 다중 볼륨 3D 렌더링 + 정북 일조권 사선제한 엔벨로프)
       if (
         enableNewMass &&
         viewMode !== '2d' &&
         activeTargetSite.polygon.length >= 3
       ) {
-        const scaleFactor = Math.max(0.3, 1 - (newMassSetbackRatio || 0.15));
-        const newMassLocalPts = activeTargetSite.polygon.map((pt) => ({
-          x: pt.x * scaleFactor,
-          y: pt.y * scaleFactor,
-        }));
         const newH = Math.max(3.5, newMassHeightM || newMassFloors * 3.5);
         const siteCx = activeTargetSite.offset.x;
         const siteCy = activeTargetSite.offset.y;
 
-        const baseProj = newMassLocalPts.map((pt) =>
-          projectPt(siteCx + pt.x, siteCy + pt.y, 0.4)
-        );
-        const topProj = newMassLocalPts.map((pt) =>
-          projectPt(siteCx + pt.x, siteCy + pt.y, 0.4 + newH)
-        );
+        generatedMass.parts.forEach((part) => {
+          const z0 = 0.4 + part.zBaseM;
+          const z1 = 0.4 + part.zTopM;
+          const baseProj = part.points.map((pt) =>
+            projectPt(siteCx + pt.x, siteCy + pt.y, z0)
+          );
+          const topProj = part.points.map((pt) =>
+            projectPt(siteCx + pt.x, siteCy + pt.y, z1)
+          );
 
-        // Side walls - glass tint with prominent red/green architect accent
-        for (let i = 0; i < newMassLocalPts.length; i++) {
-          const next = (i + 1) % newMassLocalPts.length;
-          ctx.beginPath();
-          ctx.moveTo(baseProj[i].sx, baseProj[i].sy);
-          ctx.lineTo(baseProj[next].sx, baseProj[next].sy);
-          ctx.lineTo(topProj[next].sx, topProj[next].sy);
-          ctx.lineTo(topProj[i].sx, topProj[i].sy);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
-          ctx.fill();
-          ctx.strokeStyle = '#dc2626';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-
-          // Floor plates linework inside proposed mass
-          for (let f = 1; f < newMassFloors; f++) {
-            const slabH = (newH / newMassFloors) * f;
-            const sp0 = projectPt(siteCx + newMassLocalPts[i].x, siteCy + newMassLocalPts[i].y, 0.4 + slabH);
-            const sp1 = projectPt(siteCx + newMassLocalPts[next].x, siteCy + newMassLocalPts[next].y, 0.4 + slabH);
+          for (let i = 0; i < part.points.length; i++) {
+            const next = (i + 1) % part.points.length;
             ctx.beginPath();
-            ctx.moveTo(sp0.sx, sp0.sy);
-            ctx.lineTo(sp1.sx, sp1.sy);
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-            ctx.lineWidth = 1.0;
+            ctx.moveTo(baseProj[i].sx, baseProj[i].sy);
+            ctx.lineTo(baseProj[next].sx, baseProj[next].sy);
+            ctx.lineTo(topProj[next].sx, topProj[next].sy);
+            ctx.lineTo(topProj[i].sx, topProj[i].sy);
+            ctx.closePath();
+            ctx.fillStyle =
+              part.role === 'podium'
+                ? 'rgba(249, 115, 22, 0.50)'
+                : 'rgba(239, 68, 68, 0.46)';
+            ctx.fill();
+            ctx.strokeStyle = part.role === 'podium' ? '#ea580c' : '#dc2626';
+            ctx.lineWidth = 1.6;
             ctx.stroke();
-          }
-        }
 
-        // Roof slab
-        ctx.beginPath();
-        topProj.forEach((p, idx) => {
-          if (idx === 0) ctx.moveTo(p.sx, p.sy);
-          else ctx.lineTo(p.sx, p.sy);
+            if (part.floorsCount > 1) {
+              for (let f = 1; f < part.floorsCount; f++) {
+                const slabZ = z0 + ((z1 - z0) / part.floorsCount) * f;
+                const sp0 = projectPt(
+                  siteCx + part.points[i].x,
+                  siteCy + part.points[i].y,
+                  slabZ
+                );
+                const sp1 = projectPt(
+                  siteCx + part.points[next].x,
+                  siteCy + part.points[next].y,
+                  slabZ
+                );
+                ctx.beginPath();
+                ctx.moveTo(sp0.sx, sp0.sy);
+                ctx.lineTo(sp1.sx, sp1.sy);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+                ctx.lineWidth = 0.9;
+                ctx.stroke();
+              }
+            }
+          }
+
+          ctx.beginPath();
+          topProj.forEach((p, idx) => {
+            if (idx === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          });
+          ctx.closePath();
+          ctx.fillStyle =
+            part.role === 'podium'
+              ? 'rgba(234, 88, 12, 0.85)'
+              : 'rgba(220, 38, 38, 0.85)';
+          ctx.fill();
+          ctx.strokeStyle = '#991b1b';
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
         });
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
-        ctx.fill();
-        ctx.strokeStyle = '#991b1b';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
 
         // 8-C. Korean Legal North-Side Solar Slant Envelope (`정북 일조권 사선제한`: 높이 10m 이하 1.5m, 10m 초과 1/2 이격)
         if (showNorthSlant) {
@@ -1587,8 +2096,12 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     showNorthSlant,
     activeTargetSite,
     combinedParcels,
+    generatedMass,
     newMassMetrics,
     showLegalEnvelope,
+    demContours,
+    solarImpact,
+    highlightSolarImpact,
     stylePreset,
     showUnderlay,
     underlayImg,
@@ -1608,6 +2121,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
   // Interactive 3D Mouse Orbit & Wheel Zoom Event Handlers
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    didDragOrbitRef.current = false;
     if (viewMode === '2d') return;
     isDraggingOrbitRef.current = true;
     dragStartPosRef.current = { x: e.clientX, y: e.clientY };
@@ -1618,6 +2132,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     if (!isDraggingOrbitRef.current || viewMode === '2d') return;
     const dx = e.clientX - dragStartPosRef.current.x;
     const dy = e.clientY - dragStartPosRef.current.y;
+    if (Math.hypot(dx, dy) > 4) {
+      didDragOrbitRef.current = true;
+    }
     // Horizontal drag changes Yaw, vertical drag changes Pitch
     const newYaw = ((dragStartAnglesRef.current.yaw - dx * 0.6) % 360 + 360) % 360;
     const newPitch = Math.max(15, Math.min(85, dragStartAnglesRef.current.pitch + dy * 0.4));
@@ -1636,42 +2153,128 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     setZoom3d((prev) => Math.max(0.4, Math.min(2.5, +(prev + zoomDelta).toFixed(2))));
   };
 
-  // Canvas Click Handler to Inspect Building & Parcel Attributes (Shift+Click for Multi-Parcel 합필!)
+  // Unified 2D & 3D Canvas Click Handler (Building & Parcel Inspection + Shift+Click Multi-Parcel 합필!)
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (viewMode !== '2d') return;
+    if (didDragOrbitRef.current) {
+      didDragOrbitRef.current = false;
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const scaleY = canvas.height / rect.height;
-    const clickX = (e.clientX - rect.left) * scaleX - canvas.width / 2;
-    const clickY = (e.clientY - rect.top) * scaleY - canvas.height / 2;
+    const sx = (e.clientX - rect.left) * scaleX;
+    const sy = (e.clientY - rect.top) * scaleY;
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
 
-    // 1. Check Buildings
-    for (const b of gis.buildings) {
-      if (
-        Math.abs(clickX - b.x) <= b.w * 0.55 &&
-        Math.abs(clickY - b.y) <= b.h * 0.55
-      ) {
-        if (b.points && b.points.length >= 3) {
-          if (isPointInPolygon({ x: clickX - b.x, y: clickY - b.y }, b.points)) {
+    if (viewMode === '2d') {
+      const clickX = sx - cx;
+      const clickY = sy - cy;
+
+      // 1. Check Buildings in 2D
+      for (const b of gis.buildings) {
+        if (
+          Math.abs(clickX - b.x) <= b.w * 0.55 &&
+          Math.abs(clickY - b.y) <= b.h * 0.55
+        ) {
+          if (b.points && b.points.length >= 3) {
+            if (isPointInPolygon({ x: clickX - b.x, y: clickY - b.y }, b.points)) {
+              setSelectedBuilding(b);
+              break;
+            }
+          } else {
             setSelectedBuilding(b);
             break;
           }
-        } else {
+        }
+      }
+
+      // 2. Check Parcels in 2D (Shift+Click toggles parcel in global `combinedParcels` 합필!)
+      for (const p of gis.parcels) {
+        if (p.points && p.points.length >= 3) {
+          if (isPointInPolygon({ x: clickX - p.x, y: clickY - p.y }, p.points)) {
+            setSelectedParcel(p);
+            if (e.shiftKey) {
+              updateCombinedParcels((prev) => {
+                const exists = prev.some((item) => item.id === p.id);
+                if (exists) return prev.filter((item) => item.id !== p.id);
+                return [...prev, p];
+              });
+            }
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    // 3D Isometric / Exploded Ray-Projection Picking (Reverse Painter's Order: Front-to-Back!)
+    const yawRad = (camYawDeg * Math.PI) / 180;
+    const pitchScale = Math.cos((camPitchDeg * Math.PI) / 180);
+    const zScale =
+      Math.sin((camPitchDeg * Math.PI) / 180) * (gis.pxPerMeter || 1.8) * zoom3d;
+    const proj3d = (x: number, y: number, zMeters = 0) => ({
+      x: cx + (x * Math.cos(yawRad) - y * Math.sin(yawRad)) * zoom3d,
+      y: cy + (x * Math.sin(yawRad) + y * Math.cos(yawRad)) * pitchScale * zoom3d - zMeters * zScale,
+    });
+
+    const frontToBackBldgs = [...gis.buildings].sort((a, b) => {
+      const da = a.x * Math.sin(yawRad) + a.y * Math.cos(yawRad);
+      const db = b.x * Math.sin(yawRad) + b.y * Math.cos(yawRad);
+      return db - da;
+    });
+
+    const screenPt = { x: sx, y: sy };
+    if (!e.shiftKey) {
+      for (const b of frontToBackBldgs) {
+        const pts =
+          b.points && b.points.length >= 3
+            ? b.points
+            : [
+                { x: -b.w / 2, y: -b.h / 2 },
+                { x: b.w / 2, y: -b.h / 2 },
+                { x: b.w / 2, y: b.h / 2 },
+                { x: -b.w / 2, y: b.h / 2 },
+              ];
+        const hM =
+          viewMode === '3d-explode'
+            ? Math.min(15, Math.max(1, b.floors)) * (3.3 + explodeGapM)
+            : Math.max(3.3, b.heightMeters || b.floors * 3.3);
+        const baseRing = pts.map((pt) => proj3d(b.x + pt.x, b.y + pt.y, 0));
+        const topRing = pts.map((pt) => proj3d(b.x + pt.x, b.y + pt.y, hM));
+
+        if (isPointInPolygon(screenPt, topRing) || isPointInPolygon(screenPt, baseRing)) {
           setSelectedBuilding(b);
+          setRightTab('diagram');
+          break;
+        }
+        let hitWall = false;
+        for (let i = 0; i < pts.length; i++) {
+          const next = (i + 1) % pts.length;
+          const wallQuad = [baseRing[i], baseRing[next], topRing[next], topRing[i]];
+          if (isPointInPolygon(screenPt, wallQuad)) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          setSelectedBuilding(b);
+          setRightTab('diagram');
           break;
         }
       }
     }
 
-    // 2. Check Parcels (Shift+Click toggles parcel in `combinedParcels` 합필 list!)
+    // Ground-plane parcel picking in 3D (also supports Shift+Click multi-parcel 합필!)
     for (const p of gis.parcels) {
       if (p.points && p.points.length >= 3) {
-        if (isPointInPolygon({ x: clickX - p.x, y: clickY - p.y }, p.points)) {
+        const groundRing = p.points.map((pt) => proj3d(p.x + pt.x, p.y + pt.y, 0));
+        if (isPointInPolygon(screenPt, groundRing)) {
           setSelectedParcel(p);
           if (e.shiftKey) {
-            setCombinedParcels((prev) => {
+            updateCombinedParcels((prev) => {
               const exists = prev.some((item) => item.id === p.id);
               if (exists) return prev.filter((item) => item.id !== p.id);
               return [...prev, p];
@@ -1720,8 +2323,10 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
   // Pure Layered Vector .SVG Export from Current 2D/3D Viewport
   const handleDownloadViewportSvg = () => {
+    const effectiveMode: '2d' | '3d-iso' | '3d-explode' =
+      viewMode === '3d-webgl' ? '3d-iso' : viewMode;
     const svgStr = generateArchiMapViewportVectorSvg(gis, {
-      viewMode,
+      viewMode: effectiveMode,
       camYawDeg,
       camPitchDeg,
       zoom3d,
@@ -1743,7 +2348,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     });
     downloadFile(
       svgStr,
-      `archimap-vector-${viewMode}-${radiusMeters}m.svg`,
+      `LCB-SITE-vector-${viewMode}-${radiusMeters}m.svg`,
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -1762,7 +2367,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     });
     downloadFile(
       objStr,
-      `archimap-3d-site-${radiusMeters}m.obj`,
+      `LCB-SITE-3D-${radiusMeters}m.obj`,
       'text/plain;charset=utf-8'
     );
   };
@@ -1776,12 +2381,231 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
         heightMeters: newMassHeightM,
         setbackRatio: newMassSetbackRatio,
       },
+      customSitePolygon: activeTargetSite.polygon,
+      customSiteOffset: activeTargetSite.offset,
+      massParts: generatedMass.parts,
     });
     downloadFile(
       dxfStr,
-      `archimap-rhino-3d-${radiusMeters}m.dxf`,
+      `LCB-SITE-Rhino-3D-${radiusMeters}m.dxf`,
       'application/dxf'
     );
+  };
+
+  const handleDownloadNativeRhino3dm = async () => {
+    try {
+      setIsGenerating3dm(true);
+      notifyStudio('McNeel rhino3dm WASM 엔진으로 정품 .3DM 모델 생성 중...');
+      const bytes = await generateNativeRhino3dmBinary(gis, {
+        includeTerrain: true,
+        customSitePolygon: activeTargetSite.polygon,
+        customSiteOffset: activeTargetSite.offset,
+        massParts: generatedMass.parts,
+        enableNewMass,
+      });
+      downloadFile(
+        bytes,
+        `LCB-SITE-Rhino7-8-Native-${radiusMeters}m.3dm`,
+        'application/octet-stream'
+      );
+      notifyStudio(
+        `정품 라이노 .3DM 추출 완료 (${(bytes.byteLength / 1024).toFixed(0)} KB · 7개 레이어)`
+      );
+    } catch (err: any) {
+      notifyStudio(`라이노 .3DM 생성 오류: ${err?.message || String(err)}`);
+    } finally {
+      setIsGenerating3dm(false);
+    }
+  };
+
+  const handleCopyArchSummaryTable = async () => {
+    const curAlt = designAlts.find((a) => a.id === activeAltId);
+    const useMeta = PROGRAM_USE_META.find((p) => p.id === programUse);
+    const typMeta = MASS_TYPOLOGY_META.find((t) => t.id === massTypology);
+    const lines = [
+      `[건축개요 및 법규·사업성 검토서 — ${curAlt?.title || '계획안'}]`,
+      `1. 대지위치: ${address} (${activeTargetSite.jibunLabel})`,
+      `2. 지역·지구: ${gis.targetZoningName || '미상'} (${newMassMetrics.ordinanceRef})`,
+      `3. 대지면적: ${newMassMetrics.siteArea.toLocaleString()} ㎡ (${(newMassMetrics.siteArea / 3.3058).toFixed(1)} 평 / ${activeTargetSite.parcelCount}필지)`,
+      `4. 주용도 / 배치유형: ${useMeta?.labelKo || programUse} / ${typMeta?.labelKo || massTypology}`,
+      `5. 건축규모: 지하 ${parkingFeasibility.basementFloors}층 / 지상 ${newMassFloors}층 (최고높이 ${newMassHeightM}m)`,
+      `6. 건축면적: ${newMassMetrics.footprintSqm.toLocaleString()} ㎡`,
+      `7. 연면적 합계: ${parkingFeasibility.totalGrossGfaSqm.toLocaleString()} ㎡ (${(parkingFeasibility.totalGrossGfaSqm / 3.3058).toFixed(1)} 평)`,
+      `   - 지상층 연면적: ${newMassMetrics.gfaSqm.toLocaleString()} ㎡ (전용 약 ${parkingFeasibility.netLeasableSqm.toLocaleString()} ㎡)`,
+      `   - 지하층 연면적: ${parkingFeasibility.basementGfaSqm.toLocaleString()} ㎡`,
+      `8. 건폐율: ${newMassMetrics.bcrPercent}% (지자체 조례 ${newMassMetrics.legalMaxBcr ?? '—'}% / 국토법 ${newMassMetrics.nationalMaxBcr ?? '—'}%)`,
+      `9. 용적률: ${newMassMetrics.farPercent}% (지자체 조례 ${newMassMetrics.legalMaxFar ?? '—'}% / 국토법 ${newMassMetrics.nationalMaxFar ?? '—'}%)`,
+      `10. 법정 주차대수: 총 ${parkingFeasibility.requiredParkingSpaces}대 (장애인 ${parkingFeasibility.disabledParkingSpaces}대, 전기차 ${parkingFeasibility.evChargingSpaces}대) · 승강기 ${parkingFeasibility.elevatorCount}대`,
+      `11. 접도 의무 검토 (건축법 제44조): ${roadFrontageCheck.statusLabel} (법정 ${roadFrontageCheck.requiredRoadWidthM}m 도로에 ${roadFrontageCheck.requiredFrontageM}m 이상 접도 · 감지 도로폭 ${roadFrontageCheck.estimatedRoadWidthM ?? '미상'}m)`,
+      `12. 대지안의 조경 / 공개공지: 조경 ${parkingFeasibility.landscapeRequiredRatioPct}% (${parkingFeasibility.landscapeRequiredSqm.toLocaleString()}㎡) / 공개공지 ${parkingFeasibility.publicOpenSpaceNote}`,
+      `13. 동지 일조권 검토: 수인한도 침해 ${solarImpact.infringedCount}개동 (최대 일조감소 -${solarImpact.maxLossMinutes}분)`,
+      `14. 개략 사업수지: 총사업비 ${parkingFeasibility.totalProjectCostEok}억원 / 예상매각가치 ${parkingFeasibility.estimatedExitValueEok}억원 / ROI ${parkingFeasibility.roiPercent}%`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      notifyStudio('건축개요표가 복사되었습니다! PPT·한글·엑셀·CAD에 바로 붙여넣으세요.');
+    } catch {
+      notifyStudio('클립보드 복사 권한을 확인해 주세요.');
+    }
+  };
+
+  const handleDownload8PagePdfReport = async () => {
+    try {
+      setIsGeneratingPdf(true);
+      // Capture current WebGL canvas or 2D/3D canvas for Cover Sheet
+      const webglCanvas = document.querySelector(
+        'canvas[data-engine]'
+      ) as HTMLCanvasElement | null;
+      const snapCanvas =
+        viewMode === '3d-webgl' && webglCanvas ? webglCanvas : canvasRef.current;
+      const snapUrl = snapCanvas ? snapCanvas.toDataURL('image/jpeg', 0.9) : undefined;
+      const curAlt = designAlts.find((a) => a.id === activeAltId);
+
+      await generateMultiPageSiteAnalysisPdf({
+        address,
+        lat,
+        lng,
+        radiusMeters,
+        gis,
+        activeTargetSite,
+        zoningRule,
+        parkingFeasibility,
+        solarImpact,
+        sectionProfile,
+        siteStats,
+        evaluatedAlts,
+        activeAltTitle: curAlt?.title || '현재 계획안',
+        viewportSnapshotDataUrl: snapUrl,
+        ledgerRecords,
+        tradeRecords,
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  const handleDownloadSketchUpDae = () => {
+    const daeStr = generateArchiMapSketchUpColladaDae(gis, {
+      includeTerrain: true,
+      newMass: {
+        enabled: enableNewMass,
+        floors: newMassFloors,
+        heightMeters: newMassHeightM,
+        setbackRatio: newMassSetbackRatio,
+      },
+      customSitePolygon: activeTargetSite.polygon,
+      customSiteOffset: activeTargetSite.offset,
+      massParts: generatedMass.parts,
+    });
+    downloadFile(
+      daeStr,
+      `LCB-SITE-SketchUp-3D-${radiusMeters}m.dae`,
+      'model/vnd.collada+xml;charset=utf-8'
+    );
+  };
+
+  const handleDownloadSketchUpRb = () => {
+    const rbStr = generateSketchUpRubyScript(gis, {
+      newMass: {
+        enabled: enableNewMass,
+        floors: newMassFloors,
+        heightMeters: newMassHeightM,
+        setbackRatio: newMassSetbackRatio,
+      },
+    });
+    downloadFile(
+      rbStr,
+      `LCB-SITE-SketchUp-AutoBuild-${radiusMeters}m.rb`,
+      'text/plain;charset=utf-8'
+    );
+  };
+
+  const handleDownload3dBundleZip = async () => {
+    setIsGenerating3dm(true);
+    try {
+      const zip = new JSZip();
+      const newMassOpts = {
+        enabled: enableNewMass,
+        floors: newMassFloors,
+        heightMeters: newMassHeightM,
+        setbackRatio: newMassSetbackRatio,
+      };
+
+      // Include 100% Genuine Rhino .3dm WASM Binary inside the ZIP too!
+      try {
+        const rhinoBytes = await generateNativeRhino3dmBinary(gis, {
+          includeTerrain: true,
+          customSitePolygon: activeTargetSite.polygon,
+          customSiteOffset: activeTargetSite.offset,
+          massParts: generatedMass.parts,
+          enableNewMass,
+        });
+        zip.file(`00_Rhino_Native_Model_${radiusMeters}m.3dm`, rhinoBytes);
+      } catch {
+        // Fallback if WASM unavailable
+      }
+
+      zip.file(
+        `01_SketchUp_COLLADA_${radiusMeters}m.dae`,
+        generateArchiMapSketchUpColladaDae(gis, {
+          includeTerrain: true,
+          newMass: newMassOpts,
+          customSitePolygon: activeTargetSite.polygon,
+          customSiteOffset: activeTargetSite.offset,
+          massParts: generatedMass.parts,
+        })
+      );
+      zip.file(
+        `02_Rhino_AutoCAD_3D_${radiusMeters}m.dxf`,
+        generateArchiMap3dDxf(gis, {
+          includeTerrain: true,
+          newMass: newMassOpts,
+          customSitePolygon: activeTargetSite.polygon,
+          customSiteOffset: activeTargetSite.offset,
+          massParts: generatedMass.parts,
+        })
+      );
+      zip.file(
+        `03_Universal_Mesh_${radiusMeters}m.obj`,
+        generateArchiMap3dObj(gis, {
+          includeTerrain: true,
+          steppedTerrain: false,
+          contourStepM: laserContourStepM,
+          newMass: newMassOpts,
+        })
+      );
+      zip.file(
+        `04_SketchUp_Ruby_Generator_${radiusMeters}m.rb`,
+        generateSketchUpRubyScript(gis, { newMass: newMassOpts })
+      );
+      zip.file(
+        `README_스케치업_라이노_열기안내.txt`,
+        [
+          `[LCB SITE 3D 대지·주변매스·지형 통합 패키지 (반경 R=${radiusMeters}m)]`,
+          `대상지: ${address} (${activeTargetSite.jibunLabel}, ${activeTargetSite.areaSqm.toLocaleString()}㎡)`,
+          `포함 레이어: 01_지형(NGII DEM) / 02_등고선 / 03_주변건물(${gis.buildings.length}동) / 04_계획대지 / 05_신축계획매스 / 06_실폭도로`,
+          ``,
+          `1. Rhino 3D (라이노 7 / 8 정품 직결)`,
+          `   - '00_Rhino_Native_Model_${radiusMeters}m.3dm' 파일을 더블클릭(Open)하면 정품 레이어·미터단위·건물속성(UserText)이 바로 열립니다!`,
+          ``,
+          `2. SketchUp (스케치업 Free 웹버전 & Pro 데스크톱 공통)`,
+          `   - 메뉴 [파일(File)] -> [가져오기(Import)] -> '01_SketchUp_COLLADA_${radiusMeters}m.dae' 선택!`,
+          `   - 미터(m) 실측 스케일, 그룹, 재질 색상이 100% 보존되어 바로 열립니다.`,
+          ``,
+          `3. AutoCAD / Revit`,
+          `   - '02_Rhino_AutoCAD_3D_${radiusMeters}m.dxf' 파일을 Open 하세요.`,
+        ].join('\n')
+      );
+
+      const blob = await zip.generateAsync({ type: 'uint8array' });
+      downloadFile(
+        blob,
+        `LCB-SITE-3D-MODEL-PACKAGE-${radiusMeters}m.zip`,
+        'application/zip'
+      );
+    } finally {
+      setIsGenerating3dm(false);
+    }
   };
 
 
@@ -2100,21 +2924,27 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
   return (
     <div className="flex-1 flex flex-col h-[calc(100vh-3.5rem)] bg-neutral-950 text-neutral-100 select-none overflow-hidden">
-      {/* TOP ARCHIMAP BAR (STYLE | SOURCE | 2D/3D | EXPORT 2D | 3D MODELING) */}
-      <div className="h-11 bg-neutral-900 border-b border-neutral-800 px-4 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-3">
-          <span className="text-neutral-400 text-[11px] font-bold">스타일</span>
+      {/* TOP ARCHIMAP BAR (모노크롬 + 레드 포인트 건축 스튜디오 헤더) */}
+      <div className="h-11 bg-neutral-950 border-b border-neutral-800 px-3 flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none]">
+          <button
+            onClick={() => setCollapseLeft((v) => !v)}
+            className="px-2 py-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[11px] font-bold text-neutral-200 shrink-0"
+            title={collapseLeft ? '좌측 설정 패널 펼치기' : '좌측 설정 패널 접기 (뷰포트 확대)'}
+          >
+            {collapseLeft ? '▶ 설정 펼치기' : '◀ 패널 접기'}
+          </button>
 
           {/* Style Preset Selector */}
-          <div className="flex items-center gap-1 bg-neutral-800 p-0.5 border border-neutral-700">
+          <div className="flex items-center gap-0.5 bg-neutral-900 p-0.5 border border-neutral-700 shrink-0">
             {ARCHIMAP_STYLE_PRESETS.map((st) => (
               <button
                 key={st.id}
                 onClick={() => setStylePreset(st)}
-                className={`px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`px-2 py-1 text-[11px] font-bold transition-colors ${
                   stylePreset.id === st.id
                     ? 'bg-white text-neutral-950'
-                    : 'text-neutral-300 hover:text-white'
+                    : 'text-neutral-400 hover:text-white'
                 }`}
               >
                 {st.name.split(' ')[1]}
@@ -2123,30 +2953,43 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           </div>
 
           <button
-            onClick={() => setShowSourceModal(true)}
-            className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-bold text-amber-300"
+            onClick={() => setShowUnderlay((v) => !v)}
+            className={`px-2.5 py-1 border text-[11px] font-bold shrink-0 ${
+              showUnderlay
+                ? 'bg-white border-white text-neutral-950'
+                : 'bg-neutral-900 border-neutral-700 text-neutral-300 hover:text-white'
+            }`}
+            title="2D 도면 및 3D WebGL 지형 표면에 실제 위성 항공영상을 매핑합니다"
           >
-            자료 출처
+            항공사진 {showUnderlay ? 'ON' : 'OFF'}
           </button>
 
           <button
-            onClick={() => setShowUnderlay((v) => !v)}
-            className={`px-2.5 py-1 border text-[11px] font-bold ${
-              showUnderlay
-                ? 'bg-emerald-600 border-emerald-400 text-white'
-                : 'bg-neutral-800 border-neutral-700 text-neutral-300'
+            onClick={() => setIsPlayingSolar((v) => !v)}
+            className={`px-2.5 py-1 border text-[11px] font-black shrink-0 ${
+              isPlayingSolar
+                ? 'bg-amber-400 border-amber-300 text-neutral-950'
+                : 'bg-neutral-900 border-neutral-700 text-neutral-200 hover:text-white'
             }`}
+            title="일출(06:30)부터 일몰(18:30)까지 실시간 태양 궤적과 건물 그림자 변화를 연속 재생합니다"
           >
-            항공사진 {showUnderlay ? '켬' : '끔'}
+            {isPlayingSolar ? `⏸ ${formatSolarTime(solarHour)}` : '▶ 일조 타임랩스'}
+          </button>
+
+          <button
+            onClick={() => setShowSourceModal(true)}
+            className="hidden lg:inline-block px-2 py-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[11px] font-bold text-neutral-300 shrink-0"
+          >
+            자료 출처
           </button>
         </div>
 
-        {/* Right: 2D / 3D Switcher & Export Buttons */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-neutral-800 border border-neutral-700 p-0.5">
+        {/* Right: 2D / 3D / WebGL Switcher & Unified Monochrome+Red Export Menu */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center bg-neutral-900 border border-neutral-700 p-0.5">
             <button
               onClick={() => setViewMode('2d')}
-              className={`px-3 py-1 text-[11px] font-black ${
+              className={`px-2.5 py-1 text-[11px] font-black ${
                 viewMode === '2d'
                   ? 'bg-white text-neutral-950'
                   : 'text-neutral-300 hover:text-white'
@@ -2156,20 +2999,32 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </button>
             <button
               onClick={() => setViewMode('3d-iso')}
-              className={`px-3 py-1 text-[11px] font-black ${
+              className={`px-2.5 py-1 text-[11px] font-black ${
                 viewMode === '3d-iso'
                   ? 'bg-white text-neutral-950'
                   : 'text-neutral-300 hover:text-white'
               }`}
             >
-              3D 매스
+              3D 도면
+            </button>
+            <button
+              onClick={() => setViewMode('3d-webgl')}
+              className={`px-2.5 py-1 text-[11px] font-black ${
+                viewMode === '3d-webgl'
+                  ? 'bg-white text-neutral-950'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+              title="Three.js GPU 실시간 건물·지형 그림자 및 백색 클레이 모형 뷰포트"
+            >
+              3D WebGL
             </button>
             <button
               onClick={() => {
                 setViewMode('3d-explode');
                 setRightTab('explode');
+                setCollapseRight(false);
               }}
-              className={`px-3 py-1 text-[11px] font-black ${
+              className={`px-2.5 py-1 text-[11px] font-black ${
                 viewMode === '3d-explode'
                   ? 'bg-white text-neutral-950'
                   : 'text-neutral-300 hover:text-white'
@@ -2180,32 +3035,105 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           </div>
 
           <button
-            onClick={handleDownloadViewportSvg}
-            className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-[11px] font-bold text-emerald-300"
-            title="현재 2D/3D 뷰를 일러스트레이터 레이어 분리 벡터(.SVG)로 추출"
+            onClick={handleDownload8PagePdfReport}
+            disabled={isGeneratingPdf}
+            className="px-3 py-1 bg-red-600 hover:bg-red-500 text-white text-[11px] font-black disabled:opacity-60"
+            title="표지·지적·도로·건물·단면·일조·대안비교·사업수지 8페이지 A3 종합 PDF 보고서 자동 조판"
           >
-            그림 SVG
+            {isGeneratingPdf ? 'PDF 조판중...' : '8p PDF 보고서'}
           </button>
+
+          {/* 통합 3D · CAD · 대장 내보내기 드롭다운 (상단 원색 버튼 난립 해소) */}
+          <div className="relative">
+            <button
+              onClick={() => setShowExportMenu((v) => !v)}
+              disabled={isGenerating3dm}
+              className="px-3 py-1 bg-white hover:bg-neutral-200 text-neutral-950 text-[11px] font-black disabled:opacity-60 flex items-center gap-1"
+            >
+              <span>{isGenerating3dm ? '3D 생성중...' : '3D · 도면 받기 ▾'}</span>
+            </button>
+            {showExportMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowExportMenu(false)}
+                />
+                <div className="absolute right-0 top-9 w-64 bg-neutral-950 border border-neutral-600 shadow-2xl p-2 z-50 space-y-1 text-xs">
+                  <div className="px-2 py-1 font-mono text-[10px] text-neutral-400 border-b border-neutral-800">
+                    3D BIM · CAD · 보드 내보내기
+                  </div>
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadNativeRhino3dm();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-black bg-neutral-900 hover:bg-white hover:text-neutral-950 text-white flex justify-between"
+                  >
+                    <span>정품 라이노 모델</span>
+                    <span className="font-mono text-[10px] opacity-70">.3DM</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadSketchUpDae();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-bold bg-neutral-900 hover:bg-white hover:text-neutral-950 text-neutral-200 flex justify-between"
+                  >
+                    <span>스케치업 표준 모델</span>
+                    <span className="font-mono text-[10px] opacity-70">.DAE</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadRhino3dDxf();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-bold bg-neutral-900 hover:bg-white hover:text-neutral-950 text-neutral-200 flex justify-between"
+                  >
+                    <span>캐드·라이노 3D 도면</span>
+                    <span className="font-mono text-[10px] opacity-70">3D .DXF</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownload3dBundleZip();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-bold bg-neutral-900 hover:bg-white hover:text-neutral-950 text-neutral-200 flex justify-between"
+                  >
+                    <span>3D 전체 통합 패키지</span>
+                    <span className="font-mono text-[10px] opacity-70">.ZIP</span>
+                  </button>
+                  <div className="border-t border-neutral-800 my-1" />
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadA3PresentationBoard();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-bold bg-neutral-900 hover:bg-white hover:text-neutral-950 text-neutral-200 flex justify-between"
+                  >
+                    <span>A3 프레젠테이션 보드</span>
+                    <span className="font-mono text-[10px] opacity-70">.PNG</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadViewportSvg();
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left font-bold bg-neutral-900 hover:bg-white hover:text-neutral-950 text-neutral-200 flex justify-between"
+                  >
+                    <span>일러스트 레이어 벡터</span>
+                    <span className="font-mono text-[10px] opacity-70">.SVG</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
           <button
-            onClick={handleDownloadA3PresentationBoard}
-            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black"
-            title="A3 건축 종합 분석 프레젠테이션 보드(.PNG) 원클릭 출력"
+            onClick={() => setCollapseRight((v) => !v)}
+            className="px-2 py-1 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-[11px] font-bold text-neutral-200"
+            title={collapseRight ? '우측 분석 패널 펼치기' : '우측 분석 패널 접기 (뷰포트 확대)'}
           >
-            A3 보드
-          </button>
-          <button
-            onClick={handleDownloadRhino3dDxf}
-            className="px-2.5 py-1 bg-amber-500/90 hover:bg-amber-400 text-neutral-950 text-[11px] font-black"
-            title="라이노·스케치업·캐드에서 가져오기(Import) 가능한 3D DXF"
-          >
-            3D 모델 DXF
-          </button>
-          <button
-            onClick={handleDownload3dObj}
-            className="px-2.5 py-1 bg-white hover:bg-neutral-200 text-neutral-950 text-[11px] font-black"
-            title="Rhino / SketchUp / Blender 공용 3D OBJ"
-          >
-            3D 모델 OBJ
+            {collapseRight ? '분석 펼치기 ◀' : '패널 접기 ▶'}
           </button>
         </div>
       </div>
@@ -2213,7 +3141,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       {/* MAIN 3-COLUMN WORKSPACE */}
       <div className="flex-1 flex overflow-hidden">
         {/* LEFT SIDEBAR: AREA + DATE·TIME + LAYER TREE */}
-        <aside className="w-72 bg-neutral-900 border-r border-neutral-800 flex flex-col overflow-y-auto p-3 space-y-4 text-xs">
+        <aside className={`${collapseLeft ? 'hidden' : 'w-72 flex'} bg-neutral-900 border-r border-neutral-800 flex-col overflow-y-auto p-3 space-y-4 text-xs shrink-0`}>
           {/* Site Location & Reload GIS */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
             <div className="flex items-center justify-between">
@@ -2243,13 +3171,18 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           </div>
 
+          {gis.isRealGisData && gis.targetSiteAreaSqm === 0 && combinedParcels.length === 0 && (
+            <div className="p-2.5 border border-amber-500 bg-amber-500/10 text-amber-200 text-[11px] leading-relaxed">
+              주소 위치에서 대상 필지를 찾지 못했어요. 법규·주차·사업수지 숫자는 대지면적이 정해져야 의미가 있으니, <b>2D 평면</b>에서 대지 필지를 눌러 선택해 주세요.
+            </div>
+          )}
           {/* 처음 쓰는 사람을 위한 안내 */}
           <div className="p-2.5 border border-neutral-700 text-[11px] leading-relaxed text-neutral-300 space-y-0.5">
             <div className="font-black text-white mb-1">이 화면에서 할 수 있는 것</div>
-            <div>① 가운데 3D를 드래그해 돌려 보기 · 건물·필지 정보는 위쪽 <b className="text-white">2D 평면</b>에서 눌러 확인</div>
-            <div>② 아래 <b className="text-white">계획 매스</b>로 층수를 바꿔 법규 최대 볼륨과 비교</div>
-            <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 그림자·일조시간 켜기</div>
-            <div>④ 위쪽 버튼으로 3D 모델(DXF·OBJ)이나 그림(SVG) 받기</div>
+            <div>① <b className="text-white">2D·3D 모두</b> 건물·필지를 클릭해 대장 확인 (<b className="text-amber-300">Shift+클릭</b> 다중필지 합필)</div>
+            <div>② 아래 <b className="text-white">계획 매스</b>로 법규 볼륨 및 <b className="text-orange-300">동지 일조침해 전·후</b> 실시간 검토</div>
+            <div>③ 오른쪽 <b className="text-white">환경 분석</b>에서 일조·조망·천공개방율·경사 분석</div>
+            <div>④ 상단 <b className="text-sky-300">스케치업 DAE</b> · <b className="text-amber-300">라이노 DXF</b> · <b className="text-white">통합 ZIP</b> 저장</div>
           </div>
           {/* 01. AREA */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2">
@@ -2259,9 +3192,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             <div className="grid grid-cols-3 gap-1">
               {(
                 [
-                  { id: 'circle', label: 'Circle' },
-                  { id: 'rect', label: 'Rectangle' },
-                  { id: 'polygon', label: 'Polygon' },
+                  { id: 'circle', label: '원형' },
+                  { id: 'rect', label: '사각형' },
+                  { id: 'polygon', label: '다각형' },
                 ] as const
               ).map((sh) => (
                 <button
@@ -2294,11 +3227,11 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           </div>
 
-          {/* 03. PROPOSED NEW MASSING (신축 계획 매스 시뮬레이션) */}
+          {/* 03. PROPOSED NEW MASSING + 5 TYPOLOGIES + ALT A/B/C + MUNICIPAL ORDINANCE */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] font-bold text-red-400 uppercase">
-                ★ 계획 매스 볼륨 
+                ★ 계획 매스 · 조례 · 대안 스터디
               </span>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <span className="text-[10px] text-neutral-400">활성화</span>
@@ -2312,6 +3245,77 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
             {enableNewMass && (
               <div className="space-y-2 pt-1 border-t border-neutral-800">
+                {/* Alt A / B / C Quick Switcher */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="text-neutral-400 font-bold">설계 대안 (Alt 비교)</span>
+                    <button
+                      onClick={handleSaveCurrentToActiveAlt}
+                      className="text-amber-300 hover:underline font-bold"
+                      title="현재 슬라이더·매스유형을 선택된 Alt에 덮어씁니다"
+                    >
+                      현재값 저장
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {designAlts.map((alt, i) => (
+                      <button
+                        key={alt.id}
+                        onClick={() => handleSelectDesignAlt(alt)}
+                        className={`py-1 px-1 text-[10px] font-black border truncate ${
+                          activeAltId === alt.id
+                            ? 'bg-red-600 text-white border-red-400'
+                            : 'bg-neutral-900 text-neutral-300 border-neutral-700 hover:bg-neutral-800'
+                        }`}
+                        title={alt.title}
+                      >
+                        Alt {String.fromCharCode(65 + i)} ({alt.floors}F)
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 5 Architectural Massing Typologies */}
+                <div className="space-y-1">
+                  <span className="text-[10px] text-neutral-400 font-bold">
+                    건축 매스 배치 유형 (5종)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1">
+                    {MASS_TYPOLOGY_META.map((tm) => (
+                      <button
+                        key={tm.id}
+                        onClick={() => setMassTypology(tm.id)}
+                        title={tm.shortDesc}
+                        className={`px-1.5 py-1 text-left text-[10px] font-bold border truncate ${
+                          massTypology === tm.id
+                            ? 'bg-white text-neutral-950 border-white'
+                            : 'bg-neutral-900 text-neutral-300 border-neutral-800 hover:bg-neutral-800'
+                        }`}
+                      >
+                        {tm.labelKo}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Building Program Use Selector (for Statutory Parking Calculation) */}
+                <div className="space-y-1">
+                  <span className="text-[10px] text-neutral-400 font-bold">
+                    계획 주용도 (부설주차장 산정 기준)
+                  </span>
+                  <select
+                    value={programUse}
+                    onChange={(e) => setProgramUse(e.target.value as BuildingProgramUse)}
+                    className="w-full bg-neutral-900 border border-neutral-700 text-white text-[11px] font-bold px-2 py-1"
+                  >
+                    {PROGRAM_USE_META.map((pu) => (
+                      <option key={pu.id} value={pu.id}>
+                        {pu.labelKo}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-neutral-400">계획 층수</span>
@@ -2367,6 +3371,74 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   />
                 </div>
 
+                {/* 매스 방위각 회전 & 동서/남북 배치 미세 이동 컨트롤 */}
+                <div className="p-2 bg-neutral-900/80 border border-neutral-800 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold text-neutral-300">
+                      매스 회전 · 배치 이동 (일조침해 회피용)
+                    </span>
+                    {(massRotationDeg !== 0 || massOffsetXM !== 0 || massOffsetYM !== 0) && (
+                      <button
+                        onClick={() => {
+                          setMassRotationDeg(0);
+                          setMassOffsetXM(0);
+                          setMassOffsetYM(0);
+                        }}
+                        className="text-[10px] text-amber-300 underline"
+                      >
+                        원위치
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[10px]">
+                      <span className="text-neutral-400">회전각</span>
+                      <span className="font-mono text-white">{massRotationDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-90}
+                      max={90}
+                      step={5}
+                      value={massRotationDeg}
+                      onChange={(e) => setMassRotationDeg(parseInt(e.target.value, 10))}
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <div className="flex justify-between text-[10px]">
+                        <span className="text-neutral-400">동서(ΔX)</span>
+                        <span className="font-mono text-white">{massOffsetXM}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-20}
+                        max={20}
+                        step={1}
+                        value={massOffsetXM}
+                        onChange={(e) => setMassOffsetXM(parseInt(e.target.value, 10))}
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[10px]">
+                        <span className="text-neutral-400">남북(ΔY)</span>
+                        <span className="font-mono text-white">{massOffsetYM}m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-20}
+                        max={20}
+                        step={1}
+                        value={massOffsetYM}
+                        onChange={(e) => setMassOffsetYM(parseInt(e.target.value, 10))}
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 {/* 정북 일조권 사선제한 3D 엔벨로프 토글 */}
                 <label className="flex items-center justify-between py-1 px-1.5 bg-neutral-900 border border-neutral-800 cursor-pointer">
                   <span className="text-[11px] text-amber-300 font-bold">
@@ -2380,7 +3452,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   />
                 </label>
 
-                {/* Live Calculated BCR / FAR / GFA & Legal Code Check Card */}
+                {/* Live Calculated BCR / FAR / GFA + Municipal Ordinance + Statutory Parking Card */}
                 <div className="p-2 bg-neutral-900 border border-neutral-800 space-y-1.5 text-[10px]">
                   <div className="flex justify-between">
                     <span className="text-neutral-400">계획 대지면적</span>
@@ -2389,7 +3461,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-neutral-400">건축면적 / 연면적</span>
+                    <span className="text-neutral-400">건축면적 / 지상연면적</span>
                     <span className="font-mono font-bold text-white">
                       {newMassMetrics.footprintSqm.toLocaleString()}㎡ /{' '}
                       {newMassMetrics.gfaSqm.toLocaleString()}㎡
@@ -2397,7 +3469,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">
-                      계획 건폐율 (법 최대 {newMassMetrics.legalMaxBcr ?? '—'}%)
+                      건폐율 (조례 {newMassMetrics.legalMaxBcr ?? '—'}% / 법 {newMassMetrics.nationalMaxBcr ?? '—'}%)
                     </span>
                     <span
                       className={`font-mono font-black ${
@@ -2409,12 +3481,12 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                       }`}
                     >
                       {newMassMetrics.bcrPercent}%{' '}
-                      {newMassMetrics.isBcrOk == null ? '' : newMassMetrics.isBcrOk ? '이내' : '초과'}
+                      {newMassMetrics.isBcrOk == null ? '' : newMassMetrics.isBcrOk ? '적합' : '조례초과'}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-400">
-                      계획 용적률 (법 최대 {newMassMetrics.legalMaxFar ?? '—'}%)
+                      용적률 (조례 {newMassMetrics.legalMaxFar ?? '—'}% / 법 {newMassMetrics.nationalMaxFar ?? '—'}%)
                     </span>
                     <span
                       className={`font-mono font-black ${
@@ -2426,13 +3498,35 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                       }`}
                     >
                       {newMassMetrics.farPercent}%{' '}
-                      {newMassMetrics.isFarOk == null ? '' : newMassMetrics.isFarOk ? '이내' : '초과'}
+                      {newMassMetrics.isFarOk == null ? '' : newMassMetrics.isFarOk ? '적합' : '조례초과'}
                     </span>
                   </div>
-                  <div className="text-[10px] leading-snug text-neutral-500">
+                  <div className="text-[10px] leading-snug text-emerald-300/90 font-medium">
                     {newMassMetrics.zoningName
-                      ? `${newMassMetrics.zoningName} 기준 국토계획법 시행령 최대값입니다. 실제 상한은 지자체 조례·지구단위계획으로 더 낮을 수 있어요.`
-                      : '대지 용도지역을 알 수 없어 법정 한도를 표시하지 않습니다.'}
+                      ? `${newMassMetrics.ordinanceRef} 기준 참고값 — 조례 개정·지구단위계획으로 달라질 수 있으니 토지이음(eum.go.kr)에서 꼭 확인하세요.`
+                      : '대지 용도지역을 알 수 없어 조례 한도를 표시하지 않습니다.'}
+                  </div>
+
+                  {/* Statutory Parking & Basement Summary + Jump to Feasibility Tab */}
+                  <div className="border-t border-neutral-800 pt-1.5 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">법정 의무 주차 / 지하층</span>
+                      <span className="font-mono font-bold text-sky-300">
+                        {parkingFeasibility.requiredParkingSpaces}대 · 지하 {parkingFeasibility.basementFloors}F ({parkingFeasibility.basementGfaSqm.toLocaleString()}㎡)
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">추정 총사업비 / 예상 ROI</span>
+                      <span className="font-mono font-bold text-amber-300">
+                        {parkingFeasibility.totalProjectCostEok}억 / ROI {parkingFeasibility.roiPercent}%
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => setRightTab('feasibility')}
+                      className="w-full py-1 mt-0.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[10px] font-bold text-sky-300"
+                    >
+                      → 우측 [대안·사업성] 상세 비교표 열기
+                    </button>
                   </div>
                   <div className="border-t border-neutral-800 pt-1 space-y-1">
                     <label className="flex items-center justify-between text-[11px] cursor-pointer">
@@ -2467,6 +3561,68 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     <span className="font-mono font-bold text-amber-300">
                       {newMassMetrics.northSetbackRequiredM} m 이상
                     </span>
+                  </div>
+
+                  {/* 동지 일조권 수인한도 침해 시뮬레이션 (신축 전·후 비교) */}
+                  <div className="border-t border-neutral-800 pt-1.5 space-y-1.5">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="text-[10px] font-bold text-orange-300">
+                        ☀ 동지 일조권 침해 검토 (대법원 수인한도)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={highlightSolarImpact}
+                        onChange={(e) => setHighlightSolarImpact(e.target.checked)}
+                        className="accent-orange-500"
+                      />
+                    </label>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">수인한도 침해 발생</span>
+                      <span
+                        className={`font-mono font-black ${
+                          solarImpact.infringedCount > 0
+                            ? 'text-orange-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {solarImpact.infringedCount > 0
+                          ? `⚠ ${solarImpact.infringedCount}개동 침해 주의`
+                          : '0개동 (모두 적법 유지)'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">일조 감소 건물 / 최대감소</span>
+                      <span className="font-mono text-neutral-200">
+                        {solarImpact.impactedCount}동 / -{solarImpact.maxLossMinutes}분
+                      </span>
+                    </div>
+                    {solarImpact.worstBuildings.length > 0 && (
+                      <div className="space-y-0.5 pt-0.5">
+                        {solarImpact.worstBuildings.slice(0, 3).map((wb) => (
+                          <div
+                            key={wb.buildingId}
+                            className="flex justify-between text-[9px] font-mono text-neutral-300"
+                          >
+                            <span className="truncate max-w-[115px]">
+                              {wb.isNewlyInfringed ? '⚠ ' : '· '}
+                              {wb.name}
+                            </span>
+                            <span
+                              className={
+                                wb.isNewlyInfringed
+                                  ? 'text-orange-300 font-bold'
+                                  : 'text-neutral-400'
+                              }
+                            >
+                              총{wb.beforeTotalHrs}→{wb.afterTotalHrs}h (-{wb.lossMinutes}m)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="text-[9px] leading-snug text-neutral-500">
+                      동지(12/22) 09~15시 총 4시간 또는 08~16시 연속 2시간 확보 기준 인접 건물 수광 변화량입니다.
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2538,8 +3694,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
             </div>
           </div>
 
-          <details className="bg-neutral-950 border border-neutral-800 group">
-            <summary className="px-2.5 py-2 cursor-pointer text-[11px] font-black text-neutral-200 hover:text-white select-none">해·그림자 날짜와 시각</summary>
+          <details open className="bg-neutral-950 border border-neutral-800 group">
+            <summary className="px-2.5 py-2 cursor-pointer text-[11px] font-black text-neutral-200 hover:text-white select-none">해·그림자 날짜와 시각 · 타임랩스</summary>
             <div className="p-2 pt-0 space-y-2">
           {/* 02. DATE · TIME (Solar & Shadow Controller) */}
           <div className="p-2.5 bg-neutral-950 border border-neutral-800 space-y-2.5">
@@ -2552,18 +3708,23 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               </span>
             </div>
 
-            {/* 기간: 연간 / 월별 / 일별 */}
+            {/* 기간: 연간(3계절 궤적+일조시간) / 월별(1~12월 선택) / 일별(실시간 그림자) */}
             <div className="grid grid-cols-3 gap-1">
               {(
                 [
-                  { id: 'year', label: '연간' },
-                  { id: 'month', label: '월별' },
-                  { id: 'day', label: '일별' },
+                  { id: 'year', label: '연간 궤적' },
+                  { id: 'month', label: '월별 선택' },
+                  { id: 'day', label: '일별 시각' },
                 ] as const
               ).map((pm) => (
                 <button
                   key={pm.id}
-                  onClick={() => setPeriodMode(pm.id)}
+                  onClick={() => {
+                    setPeriodMode(pm.id);
+                    if (pm.id === 'year' && activeEnvId === 'none') {
+                      setActiveEnvId('env_sunhr');
+                    }
+                  }}
                   className={`py-1 text-[11px] font-bold border ${
                     periodMode === pm.id
                       ? 'bg-white text-neutral-950 border-white'
@@ -2575,36 +3736,56 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               ))}
             </div>
 
-            {/* 계절: 춘분 / 하지 / 추분 / 동지 */}
-            <div className="grid grid-cols-4 gap-1">
-              {(
-                [
-                  { id: 'spring', label: '춘분', m: 3, d: 21 },
-                  { id: 'summer', label: '하지', m: 6, d: 21 },
-                  { id: 'autumn', label: '추분', m: 9, d: 23 },
-                  { id: 'winter', label: '동지', m: 12, d: 22 },
-                ] as const
-              ).map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => {
-                    setSeasonPreset(s.id);
-                    setSolarMonth(s.m);
-                    setSolarDay(s.d);
-                  }}
-                  className={`py-1 text-[11px] font-bold border ${
-                    seasonPreset === s.id
-                      ? 'bg-amber-400 text-neutral-950 border-amber-300'
-                      : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            {periodMode === 'month' ? (
+              <div className="grid grid-cols-6 gap-1">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => {
+                      setSolarMonth(m);
+                      setSolarDay(21);
+                    }}
+                    className={`py-1 text-[10px] font-mono font-bold border ${
+                      solarMonth === m
+                        ? 'bg-amber-400 text-neutral-950 border-amber-300'
+                        : 'bg-neutral-900 text-neutral-300 border-neutral-800 hover:bg-neutral-800'
+                    }`}
+                  >
+                    {m}월
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'spring', label: '춘분', m: 3, d: 21 },
+                    { id: 'summer', label: '하지', m: 6, d: 21 },
+                    { id: 'autumn', label: '추분', m: 9, d: 23 },
+                    { id: 'winter', label: '동지', m: 12, d: 22 },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      setSeasonPreset(s.id);
+                      setSolarMonth(s.m);
+                      setSolarDay(s.d);
+                    }}
+                    className={`py-1 text-[11px] font-bold border ${
+                      seasonPreset === s.id
+                        ? 'bg-amber-400 text-neutral-950 border-amber-300'
+                        : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-            {/* 시각 (태양시) Slider */}
-            <div className="space-y-1">
+            {/* 시각 (태양시) Slider + Timelapse Play Button */}
+            <div className="space-y-1.5">
               <div className="flex justify-between text-[11px]">
                 <span className="text-neutral-400">
                   날짜: {solarMonth}월 {solarDay}일
@@ -2622,6 +3803,18 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 onChange={(e) => setSolarHour(parseFloat(e.target.value))}
                 className="w-full accent-amber-400 cursor-pointer"
               />
+              <button
+                onClick={() => setIsPlayingSolar((v) => !v)}
+                className={`w-full py-1.5 text-[11px] font-black border ${
+                  isPlayingSolar
+                    ? 'bg-amber-400 text-neutral-950 border-amber-300'
+                    : 'bg-neutral-900 hover:bg-neutral-800 text-amber-300 border-neutral-700'
+                }`}
+              >
+                {isPlayingSolar
+                  ? '⏸ 일조 애니메이션 일시정지'
+                  : '▶ 일출(06:30) → 일몰(18:30) 그림자 연속 재생'}
+              </button>
             </div>
           </div>
 
@@ -2679,8 +3872,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
         {/* CENTER INTERACTIVE 2D / 3D VIEWPORT */}
         <main className="flex-1 flex flex-col items-center justify-center bg-neutral-950 relative overflow-hidden p-4">
-          {/* 3D Camera Orbit Bar when in 3D mode */}
-          {viewMode !== '2d' && (
+          {/* 3D Camera Orbit Bar when in 3D Canvas mode (WebGL has its own built-in OrbitControls bar) */}
+          {viewMode !== '2d' && viewMode !== '3d-webgl' && (
             <div className="absolute top-4 left-4 z-20 bg-neutral-900/95 border border-neutral-700 p-2.5 flex items-center gap-3 text-xs shadow-xl">
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-amber-300 font-bold border-r border-neutral-700 pr-3">
                 <span>🖱️ 캔버스 마우스 드래그: 3D 회전 | 휠: 줌</span>
@@ -2745,11 +3938,96 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   리셋
                 </button>
               </div>
+              <div className="flex items-center gap-1 border-l border-neutral-700 pl-2">
+                {(
+                  [
+                    { label: '남동', yaw: 38, pitch: 54 },
+                    { label: '남서', yaw: 322, pitch: 54 },
+                    { label: '북측일조', yaw: 180, pitch: 48 },
+                    { label: '조감', yaw: 35, pitch: 76 },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    onClick={() => {
+                      setCamYawDeg(preset.yaw);
+                      setCamPitchDeg(preset.pitch);
+                    }}
+                    className="px-1.5 py-0.5 bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-[10px] font-bold text-neutral-200"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* Main Interactive Canvas */}
+          {/* Main Interactive Viewport: Three.js Real-Time Shadow WebGL OR 2D/3D Architectural Canvas */}
           <div className="relative shadow-2xl border border-neutral-800 bg-white">
+            {viewMode === '3d-webgl' && (
+              <Suspense
+                fallback={
+                  <div className="w-[760px] h-[720px] bg-neutral-900 text-neutral-200 flex items-center justify-center font-mono text-xs">
+                    Three.js 실시간 그림자 3D 엔진 초기화 중...
+                  </div>
+                }
+              >
+                <ThreeSiteViewport
+                  gis={gis}
+                  lat={lat}
+                  radiusMeters={radiusMeters}
+                  areaShape={areaShape}
+                  stylePreset={stylePreset}
+                  showUnderlay={showUnderlay}
+                  underlayDataUrl={effectiveUnderlayUrl}
+                  layerVis={layerVis}
+                  periodMode={periodMode}
+                  solarMonth={solarMonth}
+                  solarDay={solarDay}
+                  solarHour={solarHour}
+                  solarAltitudeDeg={solarPos.altitudeDeg}
+                  solarAzimuthDeg={solarPos.azimuthDeg}
+                  isDaylight={solarPos.isDaylight}
+                  explodeMode={false}
+                  explodeGapM={explodeGapM}
+                  enableNewMass={enableNewMass}
+                  massParts={generatedMass.parts}
+                  showNorthSlant={showNorthSlant}
+                  showLegalEnvelope={showLegalEnvelope}
+                  legalEnvelopeFloors={newMassMetrics.envMaxFloors}
+                  legalEnvelopeSetbackRatio={newMassSetbackRatio}
+                  legalEnvelopeSunCut={newMassMetrics.envAppliesSunCut}
+                  activeSitePolygon={activeTargetSite.polygon}
+                  activeSiteOffset={activeTargetSite.offset}
+                  selectedBuilding={selectedBuilding}
+                  selectedParcel={selectedParcel}
+                  highlightSolarImpact={highlightSolarImpact}
+                  solarImpactByBldg={solarImpact.byBuildingId}
+                  activeEnvId={activeEnvId}
+                  envCells={envGridResult.cells}
+                  viewshedPoints={viewshedResult.polygonPoints}
+                  showSectionCut={rightTab === 'section'}
+                  sectionAngleDeg={sectionAngleDeg}
+                  getBuildingColor={getBuildingColor}
+                  getParcelColor={getParcelColor}
+                  onSelectBuilding={(b) => {
+                    setSelectedBuilding(b);
+                    setRightTab('diagram');
+                  }}
+                  onSelectParcel={(p, shiftKey) => {
+                    setSelectedParcel(p);
+                    if (shiftKey) {
+                      updateCombinedParcels((prev) => {
+                        const exists = prev.some((it) => it.id === p.id);
+                        return exists
+                          ? prev.filter((it) => it.id !== p.id)
+                          : [...prev, p];
+                      });
+                    }
+                  }}
+                />
+              </Suspense>
+            )}
             <canvas
               ref={canvasRef}
               width={760}
@@ -2760,7 +4038,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
               onWheel={handleWheel}
-              className={`max-h-[calc(100vh-7.5rem)] w-auto object-contain ${
+              className={`${
+                viewMode === '3d-webgl' ? 'hidden' : 'block'
+              } max-h-[calc(100vh-7.5rem)] w-auto object-contain ${
                 viewMode === '2d' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
               }`}
             />
@@ -2821,25 +4101,23 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
           </div>
         </main>
 
-        {/* RIGHT 7-TAB DOCK (Diagram | Explode | Ratios | Analysis | Laser cutting | Section | Site report) */}
-        <aside className="w-96 bg-neutral-900 border-l border-neutral-800 flex flex-col overflow-hidden">
-          {/* 7-Tab Header Strip */}
-          <div className="grid grid-cols-4 border-b border-neutral-800 bg-neutral-950 text-[11px] font-bold">
+        {/* RIGHT 5-TAB CONSOLIDATED DOCK (대장·API | 법규·수지 | 환경·기후 | 단면·통계 | 출력·모형) */}
+        <aside className={`${collapseRight ? 'hidden' : 'w-96 flex'} bg-neutral-900 border-l border-neutral-800 flex-col overflow-hidden shrink-0`}>
+          {/* 5-Tab Single-Row Header Strip */}
+          <div className="grid grid-cols-5 border-b border-neutral-800 bg-neutral-950 text-[11px] font-bold">
             {(
               [
-                { id: 'diagram', label: '클릭 정보' },
-                { id: 'analysis', label: '환경 분석' },
-                { id: 'section', label: '단면' },
-                { id: 'ratios', label: '통계' },
-                { id: 'explode', label: '층 분해' },
-                { id: 'laser', label: '모형 (레이저)' },
-                { id: 'report', label: '대지 리포트' },
+                { id: 'diagram', label: '대장·API' },
+                { id: 'feasibility', label: '법규·수지' },
+                { id: 'analysis', label: '환경·기후' },
+                { id: 'section', label: '단면·통계' },
+                { id: 'explode', label: '출력·모형' },
               ] as { id: RightDockTab; label: string }[]
             ).map((t) => (
               <button
                 key={t.id}
                 onClick={() => setRightTab(t.id)}
-                className={`py-2 px-1.5 border-r border-b border-neutral-800 truncate transition-colors ${
+                className={`py-2.5 px-1 border-r border-neutral-800 truncate transition-colors ${
                   rightTab === t.id
                     ? 'bg-white text-neutral-950 font-black'
                     : 'text-neutral-400 hover:text-white hover:bg-neutral-900'
@@ -2884,12 +4162,13 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           건축면적 / 연면적
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          {selectedBuilding.footprintAreaSqm?.toLocaleString() ||
-                            145}
-                          ㎡ /{' '}
-                          {selectedBuilding.totalFloorAreaSqm?.toLocaleString() ||
-                            480}
-                          ㎡
+                          {selectedBuilding.footprintAreaSqm
+                            ? `${selectedBuilding.footprintAreaSqm.toLocaleString()}㎡`
+                            : '미상'}{' '}
+                          /{' '}
+                          {selectedBuilding.totalFloorAreaSqm
+                            ? `${selectedBuilding.totalFloorAreaSqm.toLocaleString()}㎡`
+                            : '미상'}
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800">
@@ -2897,8 +4176,14 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           건폐율 / 용적률
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          건폐율 {selectedBuilding.bcrPercent || 56}% · 용적률{' '}
-                          {selectedBuilding.farPercent || 195}%
+                          건폐율{' '}
+                          {selectedBuilding.bcrPercent
+                            ? `${selectedBuilding.bcrPercent}%`
+                            : '미상'}{' '}
+                          · 용적률{' '}
+                          {selectedBuilding.farPercent
+                            ? `${selectedBuilding.farPercent}%`
+                            : '미상'}
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800">
@@ -2907,7 +4192,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                         </div>
                         <div className="font-bold text-white mt-0.5">
                           {selectedBuilding.year ? `${selectedBuilding.year}년` : '연도 미상'} ·{' '}
-                          {selectedBuilding.dwellingUnits || 0}세대
+                          {selectedBuilding.dwellingUnits != null
+                            ? `${selectedBuilding.dwellingUnits}세대`
+                            : '세대 미상'}
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800">
@@ -2915,13 +4202,38 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           주구조
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          {selectedBuilding.structureName || '철근콘크리트구조'}
+                          {selectedBuilding.structureName || '구조 미상'}
                         </div>
                       </div>
+                      {enableNewMass && solarImpact.byBuildingId[selectedBuilding.id] && (
+                        <div className="p-2 bg-neutral-900 border border-orange-500/40 col-span-2">
+                          <div className="text-orange-300 text-[10px] font-bold">
+                            ☀ 계획 매스 신축에 따른 동지 일조 변화
+                          </div>
+                          <div className="font-mono text-white mt-0.5 flex items-center justify-between">
+                            <span>
+                              총일조(09~15시):{' '}
+                              {solarImpact.byBuildingId[selectedBuilding.id].beforeTotalHrs}h →{' '}
+                              {solarImpact.byBuildingId[selectedBuilding.id].afterTotalHrs}h
+                            </span>
+                            <span
+                              className={
+                                solarImpact.byBuildingId[selectedBuilding.id].isNewlyInfringed
+                                  ? 'text-orange-400 font-black'
+                                  : 'text-emerald-400 font-bold'
+                              }
+                            >
+                              {solarImpact.byBuildingId[selectedBuilding.id].isNewlyInfringed
+                                ? `⚠ 수인한도 침해 (-${solarImpact.byBuildingId[selectedBuilding.id].lossMinutes}분)`
+                                : `적법 유지 (-${solarImpact.byBuildingId[selectedBuilding.id].lossMinutes}분)`}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="text-neutral-400">
-                      캔버스에서 건물을 클릭하면 상세 건축물대장 정보가 표시됩니다.
+                      2D 또는 3D 캔버스에서 건물을 클릭하면 상세 건축물대장 정보가 표시됩니다.
                     </div>
                   )}
                 </div>
@@ -2938,7 +4250,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           지번 / 법정 지목
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          {selectedParcel.jibun} · 지목 [{selectedParcel.jimok}]
+                          {selectedParcel.jibun} · 지목 [{selectedParcel.jimok || '미상'}]
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800">
@@ -2962,10 +4274,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           2026 개별공시지가
                         </div>
                         <div className="font-bold text-amber-300 mt-0.5">
-                          {(
-                            selectedParcel.officialPricePerSqm || 4250000
-                          ).toLocaleString()}{' '}
-                          원/㎡
+                          {selectedParcel.officialPricePerSqm && selectedParcel.officialPricePerSqm > 0
+                            ? `${selectedParcel.officialPricePerSqm.toLocaleString()} 원/㎡`
+                            : '자료 없음'}
                         </div>
                       </div>
                       <div className="p-2 bg-neutral-900 border border-neutral-800 col-span-2">
@@ -2973,9 +4284,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           도로접면 · 지형고저 · 지형형상
                         </div>
                         <div className="font-bold text-white mt-0.5">
-                          {selectedParcel.roadSide || '소로한면'} ·{' '}
-                          {selectedParcel.topographyHeight || '평지'} ·{' '}
-                          {selectedParcel.topographyForm || '정방형'}
+                          {selectedParcel.roadSide || '미상'} ·{' '}
+                          {selectedParcel.topographyHeight || '미상'} ·{' '}
+                          {selectedParcel.topographyForm || '미상'}
                         </div>
                       </div>
 
@@ -2984,7 +4295,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                         <div className="flex gap-1.5">
                           <button
                             onClick={() => {
-                              setCombinedParcels((prev) => {
+                              updateCombinedParcels((prev) => {
                                 const exists = prev.some(
                                   (item) => item.id === selectedParcel.id
                                 );
@@ -3005,7 +4316,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           </button>
                           {combinedParcels.length > 0 && (
                             <button
-                              onClick={() => setCombinedParcels([])}
+                              onClick={() => updateCombinedParcels(() => [])}
                               className="px-2.5 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-[11px]"
                             >
                               합필 초기화
@@ -3013,7 +4324,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                           )}
                         </div>
                         <div className="text-[10px] text-neutral-400">
-                          💡 2D 캔버스에서 <strong>Shift + 클릭</strong>으로도 여러 인접 필지를 합필(다중 필지 결합)할 수 있습니다. (현재:{' '}
+                          💡 2D·3D 캔버스 또는 01 지도에서 <strong>Shift + 클릭</strong>으로 인접 필지를 합필하면 모든 도판·3D 모델에 즉시 반영됩니다. (현재:{' '}
                           <strong className="text-amber-300">
                             {activeTargetSite.jibunLabel} · 총{' '}
                             {activeTargetSite.areaSqm.toLocaleString()}㎡
@@ -3023,6 +4334,466 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                       </div>
                     </div>
                   ) : null}
+                </div>
+
+                {/* MOLIT Building HUB (`건축HUB 표제부`) & Real Land Transaction (`국토부 실거래가`) Live Query Card */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] font-bold text-sky-400 uppercase">
+                      🏛 국토부 건축HUB 표제부 · 실거래가 API 연동
+                    </span>
+                    <button
+                      onClick={() => setShowApiKeyBox((v) => !v)}
+                      className="text-[10px] text-neutral-400 hover:text-white underline"
+                    >
+                      {showApiKeyBox ? 'API 키 닫기' : 'API 키 설정'}
+                    </button>
+                  </div>
+
+                  <div className="text-[11px] bg-neutral-900 border border-neutral-800 p-2 space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">필지고유번호 (PNU)</span>
+                      <span className="font-mono font-bold text-white">
+                        {parsedPnu ? parsedPnu.pnu : 'VWorld PNU 조회 중...'}
+                      </span>
+                    </div>
+                    {parsedPnu && (
+                      <div className="flex justify-between text-[10px] text-neutral-400">
+                        <span>법정동코드 {parsedPnu.sigunguCd}-{parsedPnu.bjdongCd}</span>
+                        <span>본번 {parseInt(parsedPnu.bun, 10)}-{parseInt(parsedPnu.ji, 10)}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {showApiKeyBox && (
+                    <div className="space-y-1.5 p-2 bg-neutral-900 border border-sky-500/40">
+                      <div className="text-[10px] text-neutral-300">
+                        공공데이터포털(<span className="font-mono">data.go.kr</span>) 일반 인증키(Decoding/Encoding 모두 자동 인식)
+                      </div>
+                      <input
+                        type="password"
+                        value={dataGoKrKey}
+                        onChange={(e) => setDataGoKrKey(e.target.value)}
+                        placeholder="data.go.kr 서비스키 붙여넣기..."
+                        className="w-full px-2 py-1 bg-neutral-950 border border-neutral-700 text-white font-mono text-[11px]"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    onClick={handleQueryKoreaPublicData}
+                    disabled={isFetchingPublicData}
+                    className="w-full py-2 bg-sky-500 hover:bg-sky-400 text-neutral-950 font-black text-xs disabled:opacity-60"
+                  >
+                    {isFetchingPublicData
+                      ? '국토부 공공데이터 조회 중...'
+                      : '건축HUB 건축물대장 표제부 · 최근 실거래가 조회'}
+                  </button>
+
+                  {publicDataMsg && (
+                    <div className="text-[10px] text-amber-300 leading-snug">
+                      {publicDataMsg}
+                    </div>
+                  )}
+
+                  {ledgerRecords.length > 0 && (
+                    <div className="space-y-1.5 pt-1 border-t border-neutral-800">
+                      <div className="text-[10px] font-bold text-white">
+                        대상 필지 건축물대장 표제부 ({ledgerRecords.length}건)
+                      </div>
+                      {ledgerRecords.slice(0, 3).map((lr, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 bg-neutral-900 border border-neutral-800 text-[10px] space-y-0.5"
+                        >
+                          <div className="font-bold text-white">
+                            {lr.bldNm || '표제부 건축물'} · {lr.mainPurpsCdNm}
+                          </div>
+                          <div className="text-neutral-300 font-mono">
+                            지상{lr.grndFlrCnt}F/지하{lr.ugrndFlrCnt}F · 높이 {lr.heit}m · 연면적{' '}
+                            {lr.totArea.toLocaleString()}㎡
+                          </div>
+                          <div className="text-neutral-400 font-mono">
+                            건폐율 {lr.bcRat}% · 용적률 {lr.vlRat}% · 주차 {lr.totPkngCnt}대 · 승인{' '}
+                            {lr.useAprDay || '미상'}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {tradeRecords.length > 0 && (
+                    <div className="space-y-1.5 pt-1 border-t border-neutral-800">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-emerald-300">
+                          시·군·구 최근 토지 실거래 (중위 평당 {medianTradePyeongManwon.toLocaleString()}만원)
+                        </span>
+                        {medianTradePyeongManwon > 0 && activeTargetSite.avgPrice > 0 && (
+                          <button
+                            onClick={() => {
+                              const mult = +(
+                                (medianTradePyeongManwon * 10000) /
+                                3.3058 /
+                                activeTargetSite.avgPrice
+                              ).toFixed(2);
+                              setMarketLandMultiplier(Math.max(0.8, Math.min(5.0, mult)));
+                              setRightTab('feasibility');
+                            }}
+                            className="text-[10px] bg-emerald-600 px-1.5 py-0.5 text-white font-bold"
+                          >
+                            사업수지에 반영
+                          </button>
+                        )}
+                      </div>
+                      {tradeRecords.slice(0, 4).map((tr, idx) => (
+                        <div
+                          key={idx}
+                          className="flex justify-between text-[10px] font-mono text-neutral-300 border-b border-neutral-800/60 pb-0.5"
+                        >
+                          <span className="truncate max-w-[185px]">
+                            {tr.dealDate} {tr.dong} {tr.jibun} ({tr.dealAreaSqm}㎡)
+                          </span>
+                          <span className="text-amber-300 font-bold">
+                            평당 {tr.pricePerPyeongManwon.toLocaleString()}만
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 01-B: DESIGN ALTERNATIVES (Alt A/B/C), STATUTORY PARKING & PRO-FORMA FEASIBILITY */}
+            {rightTab === 'feasibility' && (
+              <div className="space-y-4">
+                {gis.isRealGisData && gis.targetSiteAreaSqm === 0 && combinedParcels.length === 0 && (
+                  <div className="p-2.5 border border-amber-500 bg-amber-500/10 text-amber-200 text-[11px] leading-relaxed">
+                    주소 위치에서 대상 필지를 찾지 못했어요. 법규·주차·사업수지 숫자는 대지면적이 정해져야 의미가 있으니, <b>2D 평면</b>에서 대지 필지를 눌러 선택해 주세요.
+                  </div>
+                )}
+                {/* Alt A / B / C Comparison Matrix */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] font-bold text-red-400 uppercase">
+                      신축 매스 3대 대안 비교 (Alt A · Alt B · Alt C)
+                    </span>
+                    <button
+                      onClick={handleSaveCurrentToActiveAlt}
+                      className="px-2 py-0.5 bg-neutral-800 hover:bg-neutral-700 text-[10px] font-bold text-amber-300"
+                    >
+                      현재 설정 저장
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {evaluatedAlts.map((ea, idx) => {
+                      const spec = designAlts[idx];
+                      const isCurrent = activeAltId === ea.id;
+                      return (
+                        <div
+                          key={ea.id}
+                          onClick={() => spec && handleSelectDesignAlt(spec)}
+                          className={`p-2.5 border cursor-pointer transition-all space-y-1 ${
+                            isCurrent
+                              ? 'bg-neutral-900 border-red-500'
+                              : 'bg-neutral-950 border-neutral-800 hover:border-neutral-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-black text-white text-xs">
+                              {isCurrent ? '▶ ' : ''}
+                              {ea.title}
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] px-1.5 py-0.5 font-bold ${
+                                ea.isCodeOk
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                                  : 'bg-amber-950 text-amber-300 border border-amber-700'
+                              }`}
+                            >
+                              {ea.isCodeOk ? '조례 적합' : '조례 초과'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono text-neutral-300">
+                            <span>유형: {ea.typologyLabel}</span>
+                            <span>규모: 지상 {ea.floors}F ({ea.heightMeters}m)</span>
+                            <span>연면적: {ea.aboveGfaSqm.toLocaleString()}㎡</span>
+                            <span>건폐/용적: {ea.bcrPercent}% / {ea.farPercent}%</span>
+                            <span>주차/지하: {ea.parkingSpaces}대 / 지하{ea.basementFloors}F</span>
+                            <span
+                              className={
+                                ea.infringedCount > 0
+                                  ? 'text-orange-400 font-bold'
+                                  : 'text-emerald-400'
+                              }
+                            >
+                              일조침해: {ea.infringedCount}동
+                            </span>
+                            <span>총사업비: {ea.totalCostEok}억원</span>
+                            <span className="text-sky-300 font-bold">
+                              예상 ROI: {ea.roiPercent}%
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Statutory Parking, Basement & Core Breakdown */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
+                  <div className="font-mono text-[10px] font-bold text-sky-400 uppercase">
+                    법정 부설주차장 · 지하주차장 · 코어 자동 산출
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    {parkingFeasibility.parkingRuleLabel}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="p-2 bg-neutral-900 border border-neutral-800">
+                      <div className="text-neutral-400 text-[10px]">법정 의무 주차대수</div>
+                      <div className="font-mono font-black text-white mt-0.5">
+                        총 {parkingFeasibility.requiredParkingSpaces} 대
+                      </div>
+                      <div className="text-[9px] text-neutral-400">
+                        장애인 {parkingFeasibility.disabledParkingSpaces}대 · 전기차{' '}
+                        {parkingFeasibility.evChargingSpaces}대
+                      </div>
+                    </div>
+                    <div className="p-2 bg-neutral-900 border border-neutral-800">
+                      <div className="text-neutral-400 text-[10px]">지하주차장 필요 층수</div>
+                      <div className="font-mono font-black text-sky-300 mt-0.5">
+                        지하 {parkingFeasibility.basementFloors} 개층
+                      </div>
+                      <div className="text-[9px] text-neutral-400">
+                        지하연면적 {parkingFeasibility.basementGfaSqm.toLocaleString()}㎡
+                      </div>
+                    </div>
+                    <div className="p-2 bg-neutral-900 border border-neutral-800">
+                      <div className="text-neutral-400 text-[10px]">지상+지하 총연면적</div>
+                      <div className="font-mono font-bold text-white mt-0.5">
+                        {parkingFeasibility.totalGrossGfaSqm.toLocaleString()} ㎡
+                      </div>
+                      <div className="text-[9px] text-neutral-400">
+                        {(parkingFeasibility.totalGrossGfaSqm / 3.3058).toFixed(1)} 평
+                      </div>
+                    </div>
+                    <div className="p-2 bg-neutral-900 border border-neutral-800">
+                      <div className="text-neutral-400 text-[10px]">승강기 / 임대 전용면적</div>
+                      <div className="font-mono font-bold text-white mt-0.5">
+                        승강기 {parkingFeasibility.elevatorCount}대 ·{' '}
+                        {parkingFeasibility.netLeasableSqm.toLocaleString()}㎡
+                      </div>
+                      <div className="text-[9px] text-neutral-400">
+                        코어율 {parkingFeasibility.coreRatioPercent}% 제외 전용
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 건축법 제44조 접도 의무 · 제42조 대지의 조경 · 제43조 공개공지 의무 판정 */}
+                  <div className="p-2 bg-neutral-900 border border-neutral-800 space-y-1.5 text-[10px]">
+                    <div className="flex justify-between items-center">
+                      <span className="text-neutral-400">건축법 제44조 대지 접도</span>
+                      <span
+                        className={`font-mono font-black ${
+                          roadFrontageCheck.status === 'ok'
+                            ? 'text-emerald-400'
+                            : roadFrontageCheck.status === 'blind-lot-risk'
+                            ? 'text-red-400'
+                            : 'text-amber-300'
+                        }`}
+                      >
+                        {roadFrontageCheck.statusLabel}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-neutral-400 leading-snug">
+                      법정 {roadFrontageCheck.requiredRoadWidthM}m 도로 {roadFrontageCheck.requiredFrontageM}m↑ 접도 · 감지:{' '}
+                      {roadFrontageCheck.detectedRoadName} (약 {roadFrontageCheck.estimatedRoadWidthM ?? '—'}m, 접면{' '}
+                      {roadFrontageCheck.estimatedFrontageLengthM ?? '—'}m)
+                    </div>
+                    <div className="flex justify-between border-t border-neutral-800 pt-1">
+                      <span className="text-neutral-400">건축법 제42조 대지안의 조경</span>
+                      <span className="font-mono font-bold text-emerald-300">
+                        {parkingFeasibility.landscapeRequiredRatioPct}% 이상 ({parkingFeasibility.landscapeRequiredSqm.toLocaleString()}㎡)
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-start gap-2 border-t border-neutral-800 pt-1">
+                      <span className="text-neutral-400 shrink-0">제43조 공개공지 의무</span>
+                      <span
+                        className={`text-right font-bold ${
+                          parkingFeasibility.publicOpenSpaceRequired
+                            ? 'text-amber-300'
+                            : 'text-neutral-300'
+                        }`}
+                      >
+                        {parkingFeasibility.publicOpenSpaceNote}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Interactive Pro-Forma Feasibility Calculator */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2.5">
+                  <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
+                    개략 개발 사업수지 시뮬레이터 (Pro-Forma)
+                  </div>
+                  <div className="text-[10px] leading-snug text-amber-200/80 border border-amber-500/40 px-2 py-1.5">
+                    연습용 계산입니다. 토지 시세 배수·공사비·분양가는 아래 슬라이더의 <b>가정값</b>이고 실제 시세·견적이 아니에요. 패널에 쓸 때는 &quot;가정값 기준&quot;이라고 함께 적어 주세요.
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px]">
+                      <span className="text-neutral-400">토지 시세 현실화 배수 (공시지가 대비)</span>
+                      <span className="font-mono font-bold text-white">
+                        × {marketLandMultiplier.toFixed(2)}배
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.0}
+                      max={4.0}
+                      step={0.1}
+                      value={marketLandMultiplier}
+                      onChange={(e) => setMarketLandMultiplier(parseFloat(e.target.value))}
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px]">
+                      <span className="text-neutral-400">지상 평당 직접공사비 (지하 1.32배 할증)</span>
+                      <span className="font-mono font-bold text-white">
+                        {costPerPyeongManwon.toLocaleString()} 만원/평
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={500}
+                      max={1400}
+                      step={25}
+                      value={costPerPyeongManwon}
+                      onChange={(e) => setCostPerPyeongManwon(parseInt(e.target.value, 10))}
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px]">
+                      <span className="text-neutral-400">예상 분양·매각 평당가</span>
+                      <span className="font-mono font-bold text-white">
+                        {salePerPyeongManwon.toLocaleString()} 만원/평
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1000}
+                      max={6000}
+                      step={100}
+                      value={salePerPyeongManwon}
+                      onChange={(e) => setSalePerPyeongManwon(parseInt(e.target.value, 10))}
+                      className="w-full accent-emerald-400"
+                    />
+                  </div>
+
+                  <div className="p-2.5 bg-neutral-900 border border-neutral-800 space-y-1 text-[11px] font-mono">
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">① 추정 토지매입비</span>
+                      <span>{parkingFeasibility.estimatedLandCostEok} 억원</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">② 직접 건축공사비</span>
+                      <span>{parkingFeasibility.estimatedHardCostEok} 억원</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-400">③ 설계·인허가·취득세 등</span>
+                      <span>{parkingFeasibility.estimatedSoftCostEok} 억원</span>
+                    </div>
+                    <div className="flex justify-between border-t border-neutral-700 pt-1 font-black text-white">
+                      <span>총 사업비 합계</span>
+                      <span>{parkingFeasibility.totalProjectCostEok} 억원</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-300 font-bold">
+                      <span>예상 준공 매각가치</span>
+                      <span>{parkingFeasibility.estimatedExitValueEok} 억원</span>
+                    </div>
+                    <div className="flex justify-between border-t border-neutral-700 pt-1 font-black text-amber-300">
+                      <span>예상 개발이익 / ROI</span>
+                      <span>
+                        {parkingFeasibility.estimatedProfitEok >= 0 ? '+' : ''}
+                        {parkingFeasibility.estimatedProfitEok}억 ({parkingFeasibility.roiPercent}%)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* OMA-Style Vertical Program Stacking Diagram (수직 층별 용도 다이어그램) */}
+                  <div className="pt-2 border-t border-neutral-800 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-mono font-bold text-neutral-400 uppercase">
+                        수직 층별 프로그램 스택 (Vertical Section Stack)
+                      </span>
+                      <button
+                        onClick={handleCopyArchSummaryTable}
+                        className="px-2 py-0.5 bg-neutral-800 hover:bg-white hover:text-neutral-950 text-emerald-300 font-bold text-[10px] border border-neutral-700"
+                      >
+                        📋 건축개요표 복사
+                      </button>
+                    </div>
+                    <div className="border border-neutral-700 bg-neutral-900 p-2 space-y-1 text-[10px] font-mono">
+                      {newMassFloors > 2 && (
+                        <div className="px-2 py-1.5 bg-red-600/80 border border-red-400 text-white flex justify-between items-center">
+                          <span>
+                            지상 {programUse === 'mixed' ? '3' : '1'}~{newMassFloors}F · 주용도 상층부
+                          </span>
+                          <span className="font-bold">
+                            {programUse === 'mixed'
+                              ? Math.round(newMassMetrics.gfaSqm * 0.74).toLocaleString()
+                              : newMassMetrics.gfaSqm.toLocaleString()}
+                            ㎡
+                          </span>
+                        </div>
+                      )}
+                      {(programUse === 'mixed' || newMassFloors <= 2) && (
+                        <div className="px-2 py-1.5 bg-orange-500/85 border border-orange-300 text-neutral-950 font-bold flex justify-between items-center">
+                          <span>
+                            지상 1~{Math.min(2, newMassFloors)}F · 가로대응 근생 포디움
+                          </span>
+                          <span>
+                            {programUse === 'mixed' && newMassFloors > 2
+                              ? Math.round(newMassMetrics.gfaSqm * 0.26).toLocaleString()
+                              : newMassMetrics.gfaSqm.toLocaleString()}
+                            ㎡
+                          </span>
+                        </div>
+                      )}
+                      <div className="border-t-2 border-dashed border-emerald-400 my-0.5 pt-0.5 text-[9px] text-emerald-300 text-center">
+                        ▼ GL ±0.00 (대지 지면 · 건폐율 {newMassMetrics.bcrPercent}%)
+                      </div>
+                      {parkingFeasibility.basementFloors > 0 ? (
+                        <div className="px-2 py-1.5 bg-sky-950 border border-sky-600 text-sky-200 flex justify-between items-center">
+                          <span>
+                            지하 B1~B{parkingFeasibility.basementFloors} · 부설주차({parkingFeasibility.requiredParkingSpaces}대)·기계실
+                          </span>
+                          <span className="font-bold">
+                            {parkingFeasibility.basementGfaSqm.toLocaleString()}㎡
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="px-2 py-1 bg-neutral-800 text-neutral-400 text-center">
+                          지하층 없음 (지상 자주식 주차)
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={handleDownload8PagePdfReport}
+                    disabled={isGeneratingPdf}
+                    className="w-full py-2 bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase"
+                  >
+                    {isGeneratingPdf
+                      ? '8p A3 보고서 생성 중...'
+                      : '📄 이 사업수지·대안비교를 8p A3 PDF로 출력'}
+                  </button>
                 </div>
               </div>
             )}
@@ -3084,6 +4855,161 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Real 365-Day ERA5/KMA 16-Direction Wind Rose & Monthly Climate Chart */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] font-bold text-sky-400 uppercase">
+                      16방위 풍배도 & 월별 기후 (최근 1년)
+                    </span>
+                    <span className="font-mono text-[9px] text-neutral-400">
+                      Open-Meteo · ERA5 재분석 (CC BY 4.0)
+                    </span>
+                  </div>
+
+                  {!siteClimate ? (
+                    <div className="text-[11px] text-neutral-400 py-3 text-center">
+                      기후 재분석 자료(Open-Meteo ERA5)를 불러오는 중이거나 오프라인 상태입니다.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2 items-center">
+                        {/* Polar 16-Direction SVG Wind Rose (Summer Cyan vs Winter Red/Slate) */}
+                        <div className="bg-neutral-900 border border-neutral-800 p-2 flex items-center justify-center">
+                          <svg viewBox="-105 -105 210 210" className="w-40 h-40">
+                            {[25, 50, 75, 92].map((r) => (
+                              <circle
+                                key={r}
+                                cx={0}
+                                cy={0}
+                                r={r}
+                                fill="none"
+                                stroke="#27272a"
+                                strokeWidth={0.8}
+                                strokeDasharray="2 2"
+                              />
+                            ))}
+                            <line x1={-95} y1={0} x2={95} y2={0} stroke="#3f3f46" strokeWidth={0.8} />
+                            <line x1={0} y1={-95} x2={0} y2={95} stroke="#3f3f46" strokeWidth={0.8} />
+                            <text x={0} y={-96} textAnchor="middle" fill="#f8fafc" fontSize={9} fontWeight="bold">N</text>
+                            <text x={98} y={3} textAnchor="start" fill="#a1a1aa" fontSize={8}>E</text>
+                            <text x={0} y={103} textAnchor="middle" fill="#a1a1aa" fontSize={8}>S</text>
+                            <text x={-98} y={3} textAnchor="end" fill="#a1a1aa" fontSize={8}>W</text>
+
+                            {/* Summer Wind Polygon (Cyan) */}
+                            <polygon
+                              points={siteClimate.windRose
+                                .map((wb) => {
+                                  const rad = ((wb.angleDeg - 90) * Math.PI) / 180;
+                                  const len = Math.min(90, wb.summerFreqPct * 3.8);
+                                  return `${(Math.cos(rad) * len).toFixed(1)},${(
+                                    Math.sin(rad) * len
+                                  ).toFixed(1)}`;
+                                })
+                                .join(' ')}
+                              fill="rgba(56, 189, 248, 0.35)"
+                              stroke="#38bdf8"
+                              strokeWidth={1.6}
+                            />
+                            {/* Winter Wind Polygon (Orange-Red) */}
+                            <polygon
+                              points={siteClimate.windRose
+                                .map((wb) => {
+                                  const rad = ((wb.angleDeg - 90) * Math.PI) / 180;
+                                  const len = Math.min(90, wb.winterFreqPct * 3.8);
+                                  return `${(Math.cos(rad) * len).toFixed(1)},${(
+                                    Math.sin(rad) * len
+                                  ).toFixed(1)}`;
+                                })
+                                .join(' ')}
+                              fill="rgba(251, 146, 60, 0.32)"
+                              stroke="#fb923c"
+                              strokeWidth={1.5}
+                            />
+                          </svg>
+                        </div>
+
+                        {/* Climate KPIs */}
+                        <div className="space-y-1.5 text-[10px]">
+                          <div className="p-1.5 bg-neutral-900 border border-neutral-800">
+                            <div className="text-sky-300 font-bold">하계 주풍향 (6~8월)</div>
+                            <div className="font-mono text-white font-bold">
+                              {siteClimate.prevailingSummerDir} · {siteClimate.prevailingSummerSpeedMs}m/s
+                            </div>
+                          </div>
+                          <div className="p-1.5 bg-neutral-900 border border-neutral-800">
+                            <div className="text-orange-300 font-bold">동계 주풍향 (12~2월)</div>
+                            <div className="font-mono text-white font-bold">
+                              {siteClimate.prevailingWinterDir} · {siteClimate.prevailingWinterSpeedMs}m/s
+                            </div>
+                          </div>
+                          <div className="p-1.5 bg-neutral-900 border border-neutral-800">
+                            <div className="text-neutral-400">연평균 기온 / 강수량</div>
+                            <div className="font-mono text-white font-bold">
+                              {siteClimate.annualAvgTempC}°C ({siteClimate.winterMinTempC}~{siteClimate.summerMaxTempC}°C) · {siteClimate.annualPrecipMm}mm
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 12-Month Temperature & Precipitation Mini Chart */}
+                      <div className="bg-neutral-900 border border-neutral-800 p-2">
+                        <div className="text-[9px] text-neutral-400 font-mono mb-1">
+                          월별 강수량(막대 mm) · 평균기온(선 °C) — {siteClimate.periodLabel}
+                        </div>
+                        <svg viewBox="0 0 300 76" className="w-full h-18">
+                          {siteClimate.monthly.map((m, i) => {
+                            const x = 14 + i * 24;
+                            const barH = Math.min(48, (m.precipMm / 350) * 48);
+                            return (
+                              <g key={m.month}>
+                                <rect
+                                  x={x - 6}
+                                  y={56 - barH}
+                                  width={12}
+                                  height={barH}
+                                  fill="rgba(56, 189, 248, 0.45)"
+                                />
+                                <text
+                                  x={x}
+                                  y={70}
+                                  textAnchor="middle"
+                                  fontSize={7.5}
+                                  fill="#a1a1aa"
+                                  fontFamily="monospace"
+                                >
+                                  {m.month}월
+                                </text>
+                              </g>
+                            );
+                          })}
+                          <polyline
+                            fill="none"
+                            stroke="#fbbf24"
+                            strokeWidth={1.8}
+                            points={siteClimate.monthly
+                              .map((m, i) => {
+                                const x = 14 + i * 24;
+                                const y = 52 - ((m.avgTempC + 10) / 42) * 44;
+                                return `${x},${y.toFixed(1)}`;
+                              })
+                              .join(' ')}
+                          />
+                        </svg>
+                      </div>
+
+                      {/* Passive Architectural Design Recommendations */}
+                      <div className="space-y-1 text-[10px] text-neutral-300 leading-snug bg-neutral-900/70 border border-neutral-800 p-2">
+                        <div className="font-bold text-emerald-300">
+                          🌿 대지 미기후 패시브 설계 가이드
+                        </div>
+                        {siteClimate.passiveDesignTips.map((tip, idx) => (
+                          <div key={idx}>• {tip}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -3144,19 +5070,56 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-neutral-400 uppercase">
-                    3D 모델 · 보드 받기 — 스케치업·라이노는 DXF/OBJ를 가져오기(Import)로 여세요
+                    3D 모델링 · 종합 보고서 내보내기 (라이노 정품 .3DM · 스케치업 .DAE · 8p PDF)
                   </div>
+                  <button
+                    onClick={handleDownload8PagePdfReport}
+                    disabled={isGeneratingPdf}
+                    className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase"
+                  >
+                    {isGeneratingPdf
+                      ? '8p A3 보고서 조판 중...'
+                      : '📄 8페이지 A3 대지분석·사업성 종합 보고서 (.PDF)'}
+                  </button>
+                  <button
+                    onClick={handleDownloadNativeRhino3dm}
+                    disabled={isGenerating3dm}
+                    className="w-full py-2.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 font-black text-xs uppercase"
+                  >
+                    {isGenerating3dm
+                      ? 'rhino3dm WASM 굽는 중...'
+                      : '★ 정품 라이노 7/8 네이티브 모델 (.3DM 직결)'}
+                  </button>
+                  <button
+                    onClick={handleDownload3dBundleZip}
+                    disabled={isGenerating3dm}
+                    className="w-full py-2 bg-white hover:bg-neutral-200 text-neutral-950 font-black text-xs uppercase"
+                  >
+                    3D 통합 패키지 .ZIP (.3DM + .DAE + .DXF + .OBJ + .RB)
+                  </button>
+                  <button
+                    onClick={handleDownloadSketchUpDae}
+                    className="w-full py-2 bg-sky-500 hover:bg-sky-400 text-neutral-950 font-black text-xs uppercase"
+                  >
+                    스케치업 표준 .DAE 받기 (그룹·색상·실측 미터)
+                  </button>
                   <button
                     onClick={handleDownloadRhino3dDxf}
                     className="w-full py-2 bg-amber-500/90 hover:bg-amber-400 text-neutral-950 font-black text-xs uppercase"
                   >
-                    3D DXF 받기 (레이어별 매스)
+                    라이노·캐드 3D .DXF 받기 (3D 등고선 + 레이어 매스)
                   </button>
                   <button
                     onClick={handleDownload3dObj}
-                    className="w-full py-2 bg-white hover:bg-neutral-200 text-neutral-950 font-black text-xs uppercase"
+                    className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-white font-bold text-xs uppercase"
                   >
-                    3D OBJ 받기 (범용 메시)
+                    범용 3D .OBJ 메시 받기 (Blender / Rhino)
+                  </button>
+                  <button
+                    onClick={handleDownloadSketchUpRb}
+                    className="w-full py-2 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 font-bold text-xs uppercase"
+                  >
+                    스케치업 Pro 루비 자동생성 스크립트 (.RB)
                   </button>
                   <button
                     onClick={handleDownloadViewportSvg}
@@ -3166,26 +5129,345 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                   </button>
                   <button
                     onClick={handleDownloadA3PresentationBoard}
-                    className="w-full py-2 bg-sky-500 hover:bg-sky-400 text-neutral-950 font-black text-xs uppercase"
+                    className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-emerald-300 font-bold text-xs uppercase"
                   >
                     A3 분석 보드 받기 (PNG)
                   </button>
                   <button
                     onClick={handleDownload3dStl}
-                    className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 border border-neutral-600 text-white font-bold text-xs uppercase"
+                    className="w-full py-2 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-300 font-bold text-xs uppercase"
                   >
-                    DOWNLOAD 3D PRINTABLE .STL (1:{laserScale})
+                    3D 프린팅 모형 .STL 받기 (1:{laserScale})
+                  </button>
+                  <button
+                    onClick={async () => {
+                      const { buildingsCsv, parcelsCsv } = generateSiteLedgersCsv(
+                        gis,
+                        address
+                      );
+                      const zip = new JSZip();
+                      zip.file(
+                        `01_주변건축물대장_${gis.buildings.length}동.csv`,
+                        buildingsCsv
+                      );
+                      zip.file(
+                        `02_연속지적필지속성_${gis.parcels.length}필지.csv`,
+                        parcelsCsv
+                      );
+                      const bytes = await zip.generateAsync({ type: 'uint8array' });
+                      downloadFile(
+                        bytes,
+                        `LCB-SITE-엑셀대장-${radiusMeters}m.zip`,
+                        'application/zip'
+                      );
+                      notifyStudio('주변 건물·필지 전체 엑셀(.CSV) 대장이 다운로드되었습니다.');
+                    }}
+                    className="w-full py-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-600 text-emerald-200 font-black text-xs uppercase"
+                  >
+                    📊 주변 건물·필지 전체 엑셀 대장 (.CSV ZIP)
+                  </button>
+                  <button
+                    onClick={handleDownload2dPng}
+                    className="w-full py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-400 font-bold text-[11px]"
+                  >
+                    현재 뷰포트 고해상도 .PNG 저장 · 2D CAD(.DXF):{' '}
+                    <span
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        handleDownloadCadDxf();
+                      }}
+                      className="underline text-amber-300 cursor-pointer"
+                    >
+                      2D DXF 받기
+                    </span>
+                  </button>
+                </div>
+
+                {/* 물리 건축 모형 레이저 커팅 도면 생성기 (기존 모형 탭 통합) */}
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-3">
+                  <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
+                    레이저 커팅 · 건축 콘타·매스 물리 모형 시트
+                  </div>
+                  <p className="text-[11px] text-neutral-400 leading-relaxed">
+                    국토지리정보원 수치지형도 등고선과 건물 바닥 슬롯을 레이저커팅 규격(RED=절단, BLUE=도로 각인, GREEN=건물 슬롯)으로 자동 배치합니다.
+                  </p>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([500, 1000, 2000] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        onClick={() => setLaserScale(sc)}
+                        className={`py-1.5 font-mono font-bold border ${
+                          laserScale === sc
+                            ? 'bg-white text-neutral-950 border-white'
+                            : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                        }`}
+                      >
+                        1:{sc}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {([1, 2, 3, 5] as const).map((th) => (
+                      <button
+                        key={th}
+                        onClick={() => setLaserThicknessMm(th)}
+                        className={`py-1 font-mono font-bold border ${
+                          laserThicknessMm === th
+                            ? 'bg-white text-neutral-950 border-white'
+                            : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                        }`}
+                      >
+                        {th}T ({th}mm)
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {([1, 2, 5] as const).map((st) => (
+                      <button
+                        key={st}
+                        onClick={() => setLaserContourStepM(st)}
+                        className={`py-1 font-mono font-bold border ${
+                          laserContourStepM === st
+                            ? 'bg-white text-neutral-950 border-white'
+                            : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                        }`}
+                      >
+                        {st}m 간격
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={handleDownloadLaserSvg}
+                    className="w-full py-2 bg-white hover:bg-neutral-200 text-neutral-950 font-black text-xs uppercase"
+                  >
+                    레이저 커팅 시트 받기 (.SVG)
                   </button>
                 </div>
               </div>
             )}
 
-            {/* TAB 04: RATIOS (Quantitative Site Statistics) */}
-            {rightTab === 'ratios' && (
+            {/* TAB 04: SECTION & URBAN STATISTICS (단면 A-A' 신축매스·일조사선 작도 + 주변 건물 통계 통합, 중복 기후차트 제거!) */}
+            {rightTab === 'section' && (
               <div className="space-y-4">
+                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] font-bold text-amber-400 uppercase">
+                      대지 단면 A-A&apos; · 지형·주변건물·신축매스 단면도
+                    </span>
+                    <button
+                      onClick={(e) => {
+                        const svgEl = (e.currentTarget.closest('.space-y-2\\.5')?.querySelector('svg') as SVGSVGElement | null);
+                        if (!svgEl) return;
+                        const serializer = new XMLSerializer();
+                        const raw = serializer.serializeToString(svgEl);
+                        downloadFile(raw, `LCB-SITE-Section-AA-${sectionAngleDeg}deg.svg`, 'image/svg+xml;charset=utf-8');
+                        notifyStudio(`A-A' 대지·계획매스 단면도(.SVG)가 저장되었습니다.`);
+                      }}
+                      className="px-2 py-0.5 bg-neutral-800 hover:bg-white hover:text-neutral-950 border border-neutral-700 text-[10px] font-bold text-neutral-200"
+                    >
+                      단면 .SVG 받기
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span>절단선 방위각 (0°=동서 / 90°=남북 일조단면)</span>
+                      <span className="font-mono font-bold">
+                        {sectionAngleDeg}° · 고저차 {sectionProfile.elevDiffM}m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={180}
+                      step={5}
+                      value={sectionAngleDeg}
+                      onChange={(e) =>
+                        setSectionAngleDeg(Number(e.target.value))
+                      }
+                      className="w-full accent-red-500"
+                    />
+                  </div>
+
+                  {/* SVG Cross-Section Graph (Existing Context + Proposed New Mass + Floor Slabs + North Solar Slant!) */}
+                  <div className="bg-white text-neutral-950 p-2 border border-neutral-700">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 165" className="w-full h-40">
+                      <line
+                        x1={0}
+                        y1={132}
+                        x2={340}
+                        y2={132}
+                        stroke="#cbd5e1"
+                        strokeWidth={1}
+                      />
+                      {/* Existing Cut Buildings */}
+                      {sectionProfile.cutBuildings.map((cb) => {
+                        const x0 =
+                          (cb.startDistM / sectionProfile.lengthMeters) * 320 +
+                          10;
+                        const x1 =
+                          (cb.endDistM / sectionProfile.lengthMeters) * 320 +
+                          10;
+                        const bw = Math.max(4, x1 - x0);
+                        const relElev =
+                          cb.baseElevM - sectionProfile.minElevM;
+                        const baseY = 130 - relElev * 2.1;
+                        const bh = Math.min(88, cb.heightMeters * 1.75);
+                        return (
+                          <g key={cb.id}>
+                            <rect
+                              x={x0}
+                              y={baseY - bh}
+                              width={bw}
+                              height={bh}
+                              fill="#475569"
+                              stroke="#0f172a"
+                              strokeWidth={0.8}
+                            />
+                            <text
+                              x={x0 + bw / 2}
+                              y={baseY - bh - 3}
+                              fontSize={6.5}
+                              fontFamily="monospace"
+                              textAnchor="middle"
+                              fill="#0f172a"
+                            >
+                              {cb.floors}F
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Target Site Zone & Proposed New Mass Cross-Section */}
+                      {(() => {
+                        const sx0 =
+                          (sectionProfile.targetSiteRangeM[0] /
+                            sectionProfile.lengthMeters) *
+                            320 +
+                          10;
+                        const sx1 =
+                          (sectionProfile.targetSiteRangeM[1] /
+                            sectionProfile.lengthMeters) *
+                            320 +
+                          10;
+                        const sw = Math.max(18, sx1 - sx0);
+                        const midSample =
+                          sectionProfile.terrainPoints[
+                            Math.floor(sectionProfile.terrainPoints.length / 2)
+                          ];
+                        const siteRelElev = midSample
+                          ? midSample.elevM - sectionProfile.minElevM
+                          : 0;
+                        const siteBaseY = 130 - siteRelElev * 2.1;
+                        const massW = Math.max(
+                          12,
+                          sw * (1 - newMassSetbackRatio * 1.2)
+                        );
+                        const massX = sx0 + (sw - massW) * 0.5;
+                        const massH = Math.min(96, newMassHeightM * 1.75);
+
+                        return (
+                          <g>
+                            <rect
+                              x={sx0}
+                              y={14}
+                              width={sw}
+                              height={118}
+                              fill="rgba(220, 38, 38, 0.09)"
+                              stroke="#dc2626"
+                              strokeWidth={0.9}
+                              strokeDasharray="3 2"
+                            />
+                            {enableNewMass && (
+                              <>
+                                <rect
+                                  x={massX}
+                                  y={siteBaseY - massH}
+                                  width={massW}
+                                  height={massH}
+                                  fill="rgba(220, 38, 38, 0.85)"
+                                  stroke="#7f1d1d"
+                                  strokeWidth={1.3}
+                                />
+                                {Array.from({
+                                  length: Math.max(0, Math.min(20, newMassFloors - 1)),
+                                }).map((_, fi) => {
+                                  const fy =
+                                    siteBaseY -
+                                    (massH / Math.max(1, newMassFloors)) * (fi + 1);
+                                  return (
+                                    <line
+                                      key={fi}
+                                      x1={massX}
+                                      y1={fy}
+                                      x2={massX + massW}
+                                      y2={fy}
+                                      stroke="rgba(255,255,255,0.72)"
+                                      strokeWidth={0.7}
+                                    />
+                                  );
+                                })}
+                                <text
+                                  x={massX + massW / 2}
+                                  y={Math.max(11, siteBaseY - massH - 4)}
+                                  fontSize={7.5}
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  textAnchor="middle"
+                                  fill="#dc2626"
+                                >
+                                  신축 {newMassFloors}F ({newMassHeightM}m)
+                                </text>
+                              </>
+                            )}
+                            {enableNewMass && showNorthSlant && (
+                              <polyline
+                                fill="none"
+                                stroke="#d97706"
+                                strokeWidth={1.3}
+                                strokeDasharray="3 2"
+                                points={`${sx0.toFixed(1)},${siteBaseY.toFixed(1)} ${(sx0 + 2.5).toFixed(1)},${(siteBaseY - 17.5).toFixed(1)} ${(sx0 + 24).toFixed(1)},${Math.max(12, siteBaseY - 92).toFixed(1)}`}
+                              />
+                            )}
+                          </g>
+                        );
+                      })()}
+
+                      {/* Terrain Profile Polygon */}
+                      <polygon
+                        points={[
+                          `10,148`,
+                          ...sectionProfile.terrainPoints.map((tp) => {
+                            const px =
+                              (tp.distM / sectionProfile.lengthMeters) * 320 +
+                              10;
+                            const py =
+                              130 -
+                              (tp.elevM - sectionProfile.minElevM) * 2.1;
+                            return `${px.toFixed(1)},${py.toFixed(1)}`;
+                          }),
+                          `330,148`,
+                        ].join(' ')}
+                        fill="#d6d3d1"
+                        stroke="#1c1917"
+                        strokeWidth={1.5}
+                      />
+                    </svg>
+                    <div className="flex justify-between font-mono text-[10px] text-neutral-600 px-1">
+                      <span>A (0m · 최저 {sectionProfile.minElevM}m)</span>
+                      <span className="text-red-600 font-bold">계획대지 · 신축매스</span>
+                      <span>
+                        A&apos; ({sectionProfile.lengthMeters}m · 최고{' '}
+                        {sectionProfile.maxElevM}m)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 주변 도시 건축물 정량 통계 (기존 통계 탭 통합 — 중복 기후차트 제거 완료!) */}
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    BUILDING USE RATIOS · 건물 용도별 분포 ({siteStats.totalBldgs}동)
+                    주변 건물 용도별 분포 (반경 {radiusMeters}m · 총 {siteStats.totalBldgs}동)
                   </div>
                   {Object.entries(siteStats.useCounts).map(([label, cnt]) => {
                     const pct = Math.round(
@@ -3212,7 +5494,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-emerald-400 uppercase">
-                    FLOOR DISTRIBUTION · 층수 분포 (평균 {siteStats.avgFloors}F / 최고 {siteStats.maxFloors}F)
+                    주변 층수 분포 (평균 {siteStats.avgFloors}F / 최고 {siteStats.maxFloors}F)
                   </div>
                   {Object.entries(siteStats.floorBins).map(([label, cnt]) => {
                     const pct = Math.round(
@@ -3239,7 +5521,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
 
                 <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
                   <div className="font-mono text-[10px] font-bold text-sky-400 uppercase">
-                    건물 연대 · 준공연도 노후도 분포
+                    준공연도 · 노후도 분포
                   </div>
                   {Object.entries(siteStats.yearBins).map(([label, cnt]) => {
                     const pct = Math.round(
@@ -3265,309 +5547,16 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 </div>
               </div>
             )}
-
-            {/* TAB 05: SECTION (Cross-Section Profile A-A') */}
-            {rightTab === 'section' && (
-              <div className="space-y-4">
-                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                      대지 단면 A-A&apos; · 대지 지형·건물 단면도
-                    </span>
-                    <span className="font-mono text-[10px] text-neutral-400">
-                      고저차 {sectionProfile.elevDiffM}m
-                    </span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span>절단선 방위각 (0°=동서 / 90°=남북)</span>
-                      <span className="font-mono font-bold">
-                        {sectionAngleDeg}°
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={180}
-                      step={5}
-                      value={sectionAngleDeg}
-                      onChange={(e) =>
-                        setSectionAngleDeg(Number(e.target.value))
-                      }
-                      className="w-full accent-red-500"
-                    />
-                  </div>
-
-                  {/* SVG Cross-Section Graph */}
-                  <div className="bg-white text-neutral-950 p-2 border border-neutral-700">
-                    <svg viewBox="0 0 340 160" className="w-full h-36">
-                      {/* Sky & Grid */}
-                      <line
-                        x1={0}
-                        y1={130}
-                        x2={340}
-                        y2={130}
-                        stroke="#cbd5e1"
-                        strokeWidth={1}
-                      />
-                      {/* Cut Buildings */}
-                      {sectionProfile.cutBuildings.map((cb) => {
-                        const x0 =
-                          (cb.startDistM / sectionProfile.lengthMeters) * 320 +
-                          10;
-                        const x1 =
-                          (cb.endDistM / sectionProfile.lengthMeters) * 320 +
-                          10;
-                        const bw = Math.max(4, x1 - x0);
-                        const relElev =
-                          cb.baseElevM - sectionProfile.minElevM;
-                        const baseY = 128 - relElev * 2.2;
-                        const bh = Math.min(85, cb.heightMeters * 1.8);
-                        return (
-                          <g key={cb.id}>
-                            <rect
-                              x={x0}
-                              y={baseY - bh}
-                              width={bw}
-                              height={bh}
-                              fill="#334155"
-                              stroke="#0f172a"
-                              strokeWidth={0.8}
-                            />
-                            <text
-                              x={x0 + bw / 2}
-                              y={baseY - bh - 3}
-                              fontSize={6.5}
-                              fontFamily="monospace"
-                              textAnchor="middle"
-                              fill="#0f172a"
-                            >
-                              {cb.floors}F
-                            </text>
-                          </g>
-                        );
-                      })}
-                      {/* Target Site Marker */}
-                      <rect
-                        x={
-                          (sectionProfile.targetSiteRangeM[0] /
-                            sectionProfile.lengthMeters) *
-                            320 +
-                          10
-                        }
-                        y={20}
-                        width={Math.max(
-                          14,
-                          ((sectionProfile.targetSiteRangeM[1] -
-                            sectionProfile.targetSiteRangeM[0]) /
-                            sectionProfile.lengthMeters) *
-                            320
-                        )}
-                        height={112}
-                        fill="rgba(220, 38, 38, 0.16)"
-                        stroke="#dc2626"
-                        strokeDasharray="3 2"
-                      />
-                      {/* Terrain Profile Polygon */}
-                      <polygon
-                        points={[
-                          `10,145`,
-                          ...sectionProfile.terrainPoints.map((tp) => {
-                            const px =
-                              (tp.distM / sectionProfile.lengthMeters) * 320 +
-                              10;
-                            const py =
-                              128 -
-                              (tp.elevM - sectionProfile.minElevM) * 2.2;
-                            return `${px.toFixed(1)},${py.toFixed(1)}`;
-                          }),
-                          `330,145`,
-                        ].join(' ')}
-                        fill="#d6d3d1"
-                        stroke="#1c1917"
-                        strokeWidth={1.5}
-                      />
-                    </svg>
-                    <div className="flex justify-between font-mono text-[10px] text-neutral-600 px-1">
-                      <span>A (0m · 최저 {sectionProfile.minElevM}m)</span>
-                      <span className="text-red-600 font-bold">TARGET SITE</span>
-                      <span>
-                        A&apos; ({sectionProfile.lengthMeters}m · 최고{' '}
-                        {sectionProfile.maxElevM}m)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 06: LASER CUTTING (`Laserfi` 콘타·매스 도면 생성) */}
-            {rightTab === 'laser' && (
-              <div className="space-y-4">
-                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-3">
-                  <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    레이저 커팅 · 건축 모형 콘타·매스 도면
-                  </div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    국토지리정보원 수치지형도 등고선과 건물 바닥 슬롯을 레이저커팅 규격(RED=절단, BLUE=도로 각인, GREEN=건물 슬롯)으로 자동 배치합니다.
-                  </p>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-400">
-                      모형 축척 (Scale)
-                    </span>
-                    <div className="grid grid-cols-3 gap-1">
-                      {([500, 1000, 2000] as const).map((sc) => (
-                        <button
-                          key={sc}
-                          onClick={() => setLaserScale(sc)}
-                          className={`py-1.5 font-mono font-bold border ${
-                            laserScale === sc
-                              ? 'bg-white text-neutral-950 border-white'
-                              : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                          }`}
-                        >
-                          1:{sc}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-400">
-                      우드락·아크릴 재료 두께 (T)
-                    </span>
-                    <div className="grid grid-cols-4 gap-1">
-                      {([1, 2, 3, 5] as const).map((th) => (
-                        <button
-                          key={th}
-                          onClick={() => setLaserThicknessMm(th)}
-                          className={`py-1.5 font-mono font-bold border ${
-                            laserThicknessMm === th
-                              ? 'bg-white text-neutral-950 border-white'
-                              : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                          }`}
-                        >
-                          {th}T ({th}mm)
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <span className="text-[11px] text-neutral-400">
-                      등고선 단차 간격 (m)
-                    </span>
-                    <div className="grid grid-cols-3 gap-1">
-                      {([1, 2, 5] as const).map((st) => (
-                        <button
-                          key={st}
-                          onClick={() => setLaserContourStepM(st)}
-                          className={`py-1.5 font-mono font-bold border ${
-                            laserContourStepM === st
-                              ? 'bg-white text-neutral-950 border-white'
-                              : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                          }`}
-                        >
-                          {st}m 간격
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={handleDownloadLaserSvg}
-                    className="w-full py-2.5 bg-red-600 hover:bg-red-500 text-white font-black text-xs uppercase"
-                  >
-                    레이저 커팅 시트 받기 (SVG)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 07: SITE REPORT & OFFICIAL KOREAN DATA SOURCES (12종) */}
-            {rightTab === 'report' && (
-              <div className="space-y-4">
-                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
-                  <div className="font-mono text-[10px] font-bold text-amber-400 uppercase">
-                    종합 대지 리포트 · 대한민국 법정 대지분석 요약
-                  </div>
-                  <div className="space-y-1.5 text-[11px]">
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">대상지 주소</span>
-                      <span className="font-bold text-white">{address}</span>
-                    </div>
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">주용도지역</span>
-                      <span className="font-bold text-white">
-                        {gis.targetZoningName ?? '미상'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">
-                        계획대지 면적 / 지목
-                      </span>
-                      <span className="font-bold text-white">
-                        {gis.targetSiteAreaSqm.toLocaleString()}㎡
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">
-                        평균 개별공시지가 (2026)
-                      </span>
-                      <span className="font-bold text-amber-300">
-                        {siteStats.avgPrice > 0 ? `${siteStats.avgPrice.toLocaleString()} 원/㎡` : '자료 없음'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">
-                        반경 내 건축물 / 총세대수
-                      </span>
-                      <span className="font-bold text-white">
-                        {siteStats.totalBldgs}동 / {siteStats.sumHouseholds}세대
-                      </span>
-                    </div>
-                    <div className="flex justify-between border-b border-neutral-800 pb-1">
-                      <span className="text-neutral-400">
-                        표고 범위 / 평균 경사도
-                      </span>
-                      <span className="font-bold text-white">
-                        {gis.elevation.minElevM}m ~ {gis.elevation.maxElevM}m (
-                        {gis.elevation.avgSlopeDeg}°)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Official 12-Row Data Sources Table */}
-                <div className="p-3 bg-neutral-950 border border-neutral-800 space-y-2">
-                  <div className="font-mono text-[10px] font-bold text-white uppercase">
-                    자료 출처와 기준일 (대한민국 공공·공간정보)
-                  </div>
-                  <div className="divide-y divide-neutral-800">
-                    {KOREA_OFFICIAL_DATA_SOURCES.map((row, idx) => (
-                      <div key={idx} className="py-2 space-y-0.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-white text-[11px]">
-                            {row.category}
-                          </span>
-                          <span className="font-mono text-[10px] text-neutral-400">
-                            {row.standardDate}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-neutral-400">
-                          {row.source}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </aside>
       </div>
+
+      {/* Studio Toast Notification Banner */}
+      {studioToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-white text-neutral-950 border-2 border-neutral-950 shadow-2xl font-mono text-xs font-black">
+          {studioToast}
+        </div>
+      )}
 
       {/* OFFICIAL KOREAN DATA SOURCES MODAL (`자료 출처와 기준일` Screenshot 2 Exact Match) */}
       {showSourceModal && (

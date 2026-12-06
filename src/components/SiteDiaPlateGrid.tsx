@@ -10,13 +10,19 @@ import {
   generateSiteDiaDxfContent,
   renderSiteDiaPlateToCanvas,
 } from '../utils/sitediaPlates';
-import { fetchRealSiteGisData } from '../utils/realGisFetcher';
+import {
+  fetchRealSiteGisData,
+  getCachedOrFallbackGisData,
+  subscribeCustomTargetParcels,
+} from '../utils/realGisFetcher';
 import { KOREA_OFFICIAL_DATA_SOURCES } from '../utils/archimapEngine';
 import JSZip from 'jszip';
 import { renderToSvgString } from '../utils/svgPlateExport';
+import { stitchSatelliteUnderlayDataUrl } from '../utils/vworldUnderlayStitcher';
+import { generateSiteLedgersCsv } from '../utils/koreanBuildingCodeEngine';
 
 const ATTRIBUTION_TEXT =
-  '출처: 국토교통부 브이월드(VWorld) 공간정보 오픈플랫폼(건물·용도지역·연속지적도·개별공시지가) · 국토지리정보원(도로·지형) · © OpenStreetMap 기여자, openstreetmap.org/copyright (ODbL)';
+  '출처: 국토교통부 브이월드(VWorld) 공간정보 오픈플랫폼(건물·용도지역·연속지적도·개별공시지가) · 국토지리정보원(도로·지형) · © OpenStreetMap 기여자, openstreetmap.org/copyright (ODbL) · 기후: Open-Meteo.com (ERA5, CC BY 4.0)';
 
 type PlateAspect = '4:3' | '1:1';
 
@@ -86,6 +92,8 @@ interface SiteDiaPlateGridProps {
   address: string;
   lat: number;
   lng: number;
+  radiusMeters?: 250 | 500 | 1000;
+  onChangeRadiusMeters?: (r: 250 | 500 | 1000) => void;
   underlayDataUrl?: string;
   onOpenMapModal: () => void;
   onOpenPureVectorPlateInStudio: (plateMeta: SiteDiaPlateMeta) => void;
@@ -111,10 +119,12 @@ const PlateCardCanvas: React.FC<{
   aspect: PlateAspect;
   selected: boolean;
   recommended: boolean;
+  eager?: boolean;
   onToggleSelect: (plate: SiteDiaPlateMeta) => void;
   onOpenInVectorStudio: (plate: SiteDiaPlateMeta) => void;
   onDownloadPlatePng: (plate: SiteDiaPlateMeta) => void;
   onDownloadPlateSvg: (plate: SiteDiaPlateMeta) => void;
+  onOpenLightbox: (plate: SiteDiaPlateMeta) => void;
 }> = ({
   plate,
   address,
@@ -129,16 +139,40 @@ const PlateCardCanvas: React.FC<{
   aspect,
   selected,
   recommended,
+  eager = false,
   onToggleSelect,
   onOpenInVectorStudio,
   onDownloadPlatePng,
   onDownloadPlateSvg,
+  onOpenLightbox,
 }) => {
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hasEnteredView, setHasEnteredView] = useState<boolean>(eager);
   const ch = aspect === '1:1' ? 800 : 600;
 
   useEffect(() => {
-    if (!canvasRef.current) return;
+    if (hasEnteredView) return;
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setHasEnteredView(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((ent) => ent.isIntersecting)) {
+          setHasEnteredView(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '360px' }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasEnteredView]);
+
+  useEffect(() => {
+    if (!hasEnteredView || !canvasRef.current) return;
     renderSiteDiaPlateToCanvas(canvasRef.current, {
       plateId: plate.id,
       address,
@@ -151,10 +185,10 @@ const PlateCardCanvas: React.FC<{
       showUnderlayMap,
       style: plateStyle,
     });
-  }, [plateStyle, plate.id, address, lat, lng, radiusMeters, frameShape, gisVersion, underlayImage, showUnderlayMap, ch]);
+  }, [hasEnteredView, plateStyle, plate.id, address, lat, lng, radiusMeters, frameShape, gisVersion, underlayImage, showUnderlayMap, ch]);
 
   return (
-    <div className={`bg-white flex flex-col transition-all ${selected ? 'border-2 border-red-600 shadow-[0_0_0_2px_rgba(220,38,38,0.15)]' : 'border border-neutral-300 hover:border-neutral-950'}`}>
+    <div ref={cardRef} className={`bg-white flex flex-col transition-all ${selected ? 'border-2 border-red-600 shadow-[0_0_0_2px_rgba(220,38,38,0.15)]' : 'border border-neutral-300 hover:border-neutral-950'}`}>
       {/* 제목 + 담기 */}
       <label className="px-3 py-2 flex items-center gap-2 cursor-pointer border-b border-neutral-200">
         <input
@@ -202,6 +236,7 @@ const PlateCardCanvas: React.FC<{
         <div className="mt-auto pt-2 flex items-center gap-1.5 text-xs font-bold">
           <button onClick={() => onDownloadPlatePng(plate)} className="px-2.5 py-1 border border-neutral-950 hover:bg-neutral-950 hover:text-white">PNG</button>
           <button onClick={() => onDownloadPlateSvg(plate)} className="px-2.5 py-1 border border-neutral-950 hover:bg-neutral-950 hover:text-white" title="일러스트레이터에서 열어 수정할 수 있는 벡터">SVG</button>
+          <button onClick={() => onOpenLightbox(plate)} className="px-2 py-1 border border-neutral-400 hover:border-neutral-950 text-neutral-700 hover:text-neutral-950" title="고해상도 전체화면으로 확대해 자세히 확인합니다">크게 보기</button>
           <div className="flex-1" />
           <button onClick={() => onOpenInVectorStudio(plate)} className="px-2 py-1 text-neutral-600 hover:text-neutral-950 hover:underline">직접 편집 →</button>
         </div>
@@ -226,29 +261,42 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   address,
   lat,
   lng,
+  radiusMeters: externalRadius,
+  onChangeRadiusMeters,
   underlayDataUrl,
   onOpenMapModal,
   onOpenPureVectorPlateInStudio,
   onOpenArchiMapStudio,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedIds, setSelectedIds] = useState<string[]>(loadSelected);
   const [aspect, setAspect] = useState<PlateAspect>('4:3');
   const [summaryCopied, setSummaryCopied] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [radiusMeters, setRadiusMeters] = useState<250 | 500 | 1000>(250);
+  const [localRadius, setLocalRadius] = useState<250 | 500 | 1000>(250);
+  const radiusMeters = externalRadius ?? localRadius;
+  const setRadiusMeters = (r: 250 | 500 | 1000) => {
+    setLocalRadius(r);
+    onChangeRadiusMeters?.(r);
+  };
   const [frameShape, setFrameShape] = useState<PlateFrameShape>('circle');
   const [gisVersion, setGisVersion] = useState<number>(0);
   const [isLoadingRealGis, setIsLoadingRealGis] = useState<boolean>(false);
   const [underlayImgEl, setUnderlayImgEl] = useState<HTMLImageElement | null>(
     null
   );
+  const [autoUnderlayUrl, setAutoUnderlayUrl] = useState<string | undefined>(
+    undefined
+  );
   const [showUnderlayOnPlates, setShowUnderlayOnPlates] =
-    useState<boolean>(true);
+    useState<boolean>(Boolean(underlayDataUrl));
   const [plateStyle, setPlateStyle] = useState<PlateStyleOptions>(loadStoredStyle);
   const [exportPx, setExportPx] = useState<number>(3500);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [lightboxPlate, setLightboxPlate] = useState<SiteDiaPlateMeta | null>(null);
+  const lightboxCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     try {
@@ -276,17 +324,44 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   const updateStyle = (patch: Partial<PlateStyleOptions>) =>
     setPlateStyle((prev) => ({ ...prev, ...patch }));
 
-  // Load captured VWorld map image element so the 12 plates match the exact captured map
+  const effectiveUnderlayUrl = underlayDataUrl || autoUnderlayUrl;
+
   useEffect(() => {
-    if (!underlayDataUrl) {
+    if (underlayDataUrl) {
+      setShowUnderlayOnPlates(true);
+    }
+  }, [underlayDataUrl]);
+
+  // Auto-stitch satellite aerial tiles whenever `배경 지도` is checked so it responds on the very first click!
+  useEffect(() => {
+    if (!showUnderlayOnPlates || underlayDataUrl) return;
+    let cancelled = false;
+    stitchSatelliteUnderlayDataUrl(lat, lng, radiusMeters).then((url) => {
+      if (!cancelled && url) setAutoUnderlayUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showUnderlayOnPlates, underlayDataUrl, lat, lng, radiusMeters]);
+
+  // Load captured or auto-stitched VWorld satellite map image element
+  useEffect(() => {
+    if (!effectiveUnderlayUrl) {
       setUnderlayImgEl(null);
       return;
     }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => setUnderlayImgEl(img);
-    img.src = underlayDataUrl;
-  }, [underlayDataUrl]);
+    img.src = effectiveUnderlayUrl;
+  }, [effectiveUnderlayUrl]);
+
+  // Re-render all plate cards & metrics whenever multi-parcel 합필 changes anywhere in the app!
+  useEffect(() => {
+    return subscribeCustomTargetParcels(() => {
+      setGisVersion((v) => v + 1);
+    });
+  }, []);
 
   // Fetch real-world GIS buildings, roads, parks, and parcel for (lat, lng, radiusMeters)
   useEffect(() => {
@@ -318,12 +393,24 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     { id: 'CLIMATE & TOPO', label: '일조·지형' },
   ];
 
-  const filteredPlates =
+  const baseCategoryPlates =
     selectedCategory === 'ALL'
       ? VISIBLE_PLATES
       : selectedCategory === 'PICKED'
       ? selectedPlates
       : VISIBLE_PLATES.filter((p) => p.category === selectedCategory);
+
+  const filteredPlates = searchQuery.trim()
+    ? baseCategoryPlates.filter((p) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          p.titleKo.toLowerCase().includes(q) ||
+          p.titleEn.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q) ||
+          p.code.toLowerCase().includes(q)
+        );
+      })
+    : baseCategoryPlates;
 
   const handleDownloadPlatePng = (plate: SiteDiaPlateMeta) => {
     const offscreen = renderPlateOffscreen(plate);
@@ -427,6 +514,58 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
     setZipProgress(null);
+  };
+
+  // 담은 도판들을 각각 1페이지씩 A3 가로형 다중 페이지 PDF 북클릿으로 묶어 받기
+  const handleDownloadSelectedPlatesPdf = async () => {
+    const list = selectedPlates;
+    if (!list.length) return;
+    setZipProgress('PDF 조판 중');
+    try {
+      const jspdfMod: any = await import('jspdf');
+      const JsPDFCtor = jspdfMod.jsPDF || jspdfMod.default;
+      const pdf = new JsPDFCtor({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a3',
+        compress: true,
+      });
+
+      for (let i = 0; i < list.length; i++) {
+        const plate = list[i];
+        setZipProgress(`PDF ${i + 1}/${list.length}`);
+        await new Promise((r) => setTimeout(r, 0));
+        const off = document.createElement('canvas');
+        off.width = 2400;
+        off.height = 1697;
+        renderSiteDiaPlateToCanvas(off, {
+          plateId: plate.id,
+          address,
+          lat,
+          lng,
+          radiusMeters,
+          frameShape,
+          includeHeaderAndLegend: true,
+          underlayImage: underlayImgEl,
+          showUnderlayMap: showUnderlayOnPlates,
+          style: { ...plateStyle, background: 'white', showTitle: true },
+        });
+        if (i > 0) pdf.addPage('a3', 'landscape');
+        pdf.addImage(
+          off.toDataURL('image/jpeg', 0.92),
+          'JPEG',
+          0,
+          0,
+          420,
+          297,
+          undefined,
+          'FAST'
+        );
+      }
+      pdf.save(`LCB-SITE_도판모음_${list.length}p_A3_${radiusMeters}m.pdf`);
+    } finally {
+      setZipProgress(null);
+    }
   };
 
   // 담은 도판을 A3 가로 비율 한 장으로 묶기 (패널에 바로 앉히는 용도)
@@ -563,6 +702,71 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadLedgersCsvZip = async () => {
+    const gis = getCachedOrFallbackGisData(lat, lng, radiusMeters);
+    const { buildingsCsv, parcelsCsv } = generateSiteLedgersCsv(gis, address);
+    const zip = new JSZip();
+    zip.file(`01_주변건축물대장_${gis.buildings.length}동_${radiusMeters}m.csv`, buildingsCsv);
+    zip.file(`02_연속지적필지속성_${gis.parcels.length}필지_${radiusMeters}m.csv`, parcelsCsv);
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = `LCB-SITE_건물_필지_엑셀대장_${radiusMeters}m.zip`;
+    link.href = url;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Render high-res Lightbox preview whenever lightboxPlate or style changes
+  useEffect(() => {
+    if (!lightboxPlate || !lightboxCanvasRef.current) return;
+    renderSiteDiaPlateToCanvas(lightboxCanvasRef.current, {
+      plateId: lightboxPlate.id,
+      address,
+      lat,
+      lng,
+      radiusMeters,
+      frameShape,
+      includeHeaderAndLegend: true,
+      underlayImage: underlayImgEl,
+      showUnderlayMap: showUnderlayOnPlates,
+      style: { ...plateStyle, showTitle: true },
+    });
+  }, [
+    lightboxPlate,
+    address,
+    lat,
+    lng,
+    radiusMeters,
+    frameShape,
+    underlayImgEl,
+    showUnderlayOnPlates,
+    plateStyle,
+    gisVersion,
+  ]);
+
+  // Keyboard navigation (Esc / Left / Right) for Lightbox
+  useEffect(() => {
+    if (!lightboxPlate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxPlate(null);
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const idx = filteredPlates.findIndex((p) => p.id === lightboxPlate.id);
+        if (idx >= 0 && filteredPlates.length > 1) {
+          const nextIdx =
+            e.key === 'ArrowRight'
+              ? (idx + 1) % filteredPlates.length
+              : (idx - 1 + filteredPlates.length) % filteredPlates.length;
+          setLightboxPlate(filteredPlates[nextIdx]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxPlate, filteredPlates]);
+
   return (
     <div className="flex-1 h-[calc(100vh-3.5rem)] overflow-y-auto bg-neutral-100 p-3 md:p-6 select-none">
       <div className="max-w-7xl mx-auto space-y-4">
@@ -617,6 +821,13 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               >
                 DXF 받기 (CAD)
               </button>
+              <button
+                onClick={handleDownloadLedgersCsvZip}
+                className="px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 text-xs font-black whitespace-nowrap transition-colors"
+                title="반경 내 모든 건물(용도·층수·면적·연도)과 필지(지번·지목·공시지가) 목록을 한글 엑셀(.CSV)로 내려받습니다"
+              >
+                건물·필지 엑셀(.CSV)
+              </button>
             </div>
           </div>
 
@@ -664,6 +875,14 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               title="담은 도판을 A3 가로 한 장(300dpi)으로 묶어 받습니다"
             >
               {zipProgress ? `만드는 중… ${zipProgress}` : isLoadingRealGis ? '자료 불러오는 중…' : 'A3 보드 한 장 받기'}
+            </button>
+            <button
+              onClick={handleDownloadSelectedPlatesPdf}
+              disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis}
+              className="px-3.5 py-1.5 bg-neutral-950 hover:bg-neutral-800 disabled:opacity-50 text-white text-sm font-black whitespace-nowrap"
+              title="담은 도판을 한 페이지에 한 장씩 고해상도 A3 다중 페이지 PDF 문서로 묶어 받습니다"
+            >
+              다중페이지 PDF
             </button>
             <button onClick={handleDownloadAllZip} disabled={!!zipProgress || !selectedPlates.length || isLoadingRealGis} className="px-3 py-1.5 border border-neutral-950 hover:bg-neutral-950 hover:text-white disabled:opacity-50 text-sm font-black whitespace-nowrap">
               PNG 낱장 ZIP
@@ -759,22 +978,32 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
           )}
         </section>
 
-        {/* 분류 */}
-        <div className="flex flex-wrap items-center gap-1">
-          {categories.map((cat) => (
-            <button
-              key={cat.id}
-              onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3 py-1.5 text-sm font-black border transition-colors ${
-                selectedCategory === cat.id
-                  ? 'bg-neutral-950 text-white border-neutral-950'
-                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-neutral-950'
-              }`}
-            >
-              {cat.label}
-            </button>
-          ))}
-          <span className="ml-2 text-xs text-neutral-500">도판을 누르면 패널에 담기거나 빠져요.</span>
+        {/* 분류 + 도판 빠른 검색 */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {categories.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 text-sm font-black border transition-colors ${
+                  selectedCategory === cat.id
+                    ? 'bg-neutral-950 text-white border-neutral-950'
+                    : 'bg-white text-neutral-700 border-neutral-300 hover:border-neutral-950'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="도판 검색 (예: 등고선, 일조, 용도, 놀리)..."
+              className="px-3 py-1.5 text-xs font-bold bg-white border border-neutral-950 w-56 md:w-64 focus:outline-none"
+            />
+          </div>
         </div>
 
         {isLoadingRealGis && (
@@ -790,12 +1019,13 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
           </div>
         )}
 
-        {/* SECTION 03: 12 ARCHITECTURAL DIAGRAM PLATES GRID */}
+        {/* SECTION 03: ARCHITECTURAL DIAGRAM PLATES GRID (Viewport Lazy Canvas Rendered) */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredPlates.map((plate) => (
+          {filteredPlates.map((plate, idx) => (
             <PlateCardCanvas
               key={plate.id}
               plate={plate}
+              eager={idx < 6}
               address={address}
               lat={lat}
               lng={lng}
@@ -812,54 +1042,162 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               onOpenInVectorStudio={onOpenPureVectorPlateInStudio}
               onDownloadPlatePng={handleDownloadPlatePng}
               onDownloadPlateSvg={handleDownloadPlateSvg}
+              onOpenLightbox={setLightboxPlate}
             />
           ))}
         </div>
 
-        {/* 출처 표기 */}
-        <section className="bg-white border border-neutral-950 p-5 flex flex-col md:flex-row md:items-center gap-3">
-          <div className="flex-1">
-            <h3 className="text-sm font-black text-neutral-950 mb-1">출처 표기</h3>
-            <p className="text-xs text-neutral-600 leading-relaxed">{ATTRIBUTION_TEXT}</p>
-          </div>
-          <button onClick={handleCopyAttribution} className="shrink-0 px-4 py-2 border border-neutral-950 text-xs font-black hover:bg-neutral-950 hover:text-white transition-colors">
-            {copied ? '복사됨 ✓' : '출처 문구 복사'}
-          </button>
-        </section>
+        {/* High-Resolution Fullscreen Plate Lightbox Modal */}
+        {lightboxPlate && (
+          <div
+            className="fixed inset-0 z-50 bg-neutral-950/85 flex items-center justify-center p-4 md:p-8"
+            onClick={() => setLightboxPlate(null)}
+          >
+            <div
+              className="bg-white border-2 border-neutral-950 max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3 bg-neutral-950 text-white flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-xs px-2 py-0.5 bg-red-600 font-black">
+                    PLATE {lightboxPlate.code}
+                  </span>
+                  <span className="font-black text-sm md:text-base">
+                    {lightboxPlate.titleKo}
+                  </span>
+                  <span className="text-xs text-neutral-400 hidden sm:inline">
+                    ({lightboxPlate.titleEn})
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <label className="flex items-center gap-1.5 cursor-pointer px-2.5 py-1 bg-neutral-800 border border-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={showUnderlayOnPlates}
+                      onChange={(e) => setShowUnderlayOnPlates(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    <span>항공영상 비교</span>
+                  </label>
+                  <button
+                    onClick={() => toggleSelect(lightboxPlate)}
+                    className={`px-3 py-1 font-black border ${
+                      selectedIds.includes(lightboxPlate.id)
+                        ? 'bg-red-600 border-red-500 text-white'
+                        : 'bg-neutral-800 border-neutral-600 text-white'
+                    }`}
+                  >
+                    {selectedIds.includes(lightboxPlate.id) ? '패널에 담김 ✓' : '+ 패널에 담기'}
+                  </button>
+                  <button
+                    onClick={() => handleDownloadPlatePng(lightboxPlate)}
+                    className="px-3 py-1 bg-white text-neutral-950 font-black"
+                  >
+                    PNG 받기
+                  </button>
+                  <button
+                    onClick={() => handleDownloadPlateSvg(lightboxPlate)}
+                    className="px-3 py-1 bg-emerald-400 text-neutral-950 font-black"
+                  >
+                    SVG 받기
+                  </button>
+                  <button
+                    onClick={() => {
+                      const target = lightboxPlate;
+                      setLightboxPlate(null);
+                      onOpenPureVectorPlateInStudio(target);
+                    }}
+                    className="px-3 py-1 bg-amber-400 text-neutral-950 font-black"
+                  >
+                    03 벡터 편집 →
+                  </button>
+                  <button
+                    onClick={() => setLightboxPlate(null)}
+                    className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 text-white"
+                  >
+                    닫기 ✕
+                  </button>
+                </div>
+              </div>
 
-        {/* SECTION 04: OFFICIAL KOREAN DATA SOURCES & STANDARD DATES (자료 출처와 기준일 12종) */}
-        <details className="bg-white border border-neutral-950 p-6 mb-12">
-          <summary className="text-sm font-black text-neutral-950 cursor-pointer">
-            자료 출처와 기준일 (보고서 참고문헌용)
-          </summary>
-          <div className="mt-3" />
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-neutral-300 text-neutral-500">
-                  <th className="py-2.5 pr-4 font-bold w-1/4">자료</th>
-                  <th className="py-2.5 pr-4 font-bold w-1/2">출처</th>
-                  <th className="py-2.5 font-bold w-1/4">기준</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {KOREA_OFFICIAL_DATA_SOURCES.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-neutral-50">
-                    <td className="py-2.5 pr-4 font-bold text-neutral-900">
-                      {row.category}
-                    </td>
-                    <td className="py-2.5 pr-4 text-neutral-700">
-                      {row.source}
-                    </td>
-                    <td className="py-2.5 text-neutral-600">
-                      {row.standardDate}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              <div className="flex-1 bg-neutral-100 flex items-center justify-between p-3 md:p-5 overflow-auto gap-3">
+                <button
+                  onClick={() => {
+                    const idx = filteredPlates.findIndex(
+                      (p) => p.id === lightboxPlate.id
+                    );
+                    const prevIdx =
+                      (idx - 1 + filteredPlates.length) % filteredPlates.length;
+                    setLightboxPlate(filteredPlates[prevIdx]);
+                  }}
+                  className="px-3 py-6 bg-white hover:bg-neutral-950 hover:text-white border border-neutral-950 font-black text-sm shrink-0"
+                  title="이전 도판 (←)"
+                >
+                  ←
+                </button>
+                <div className="flex-1 flex items-center justify-center min-w-0">
+                  <canvas
+                    ref={lightboxCanvasRef}
+                    width={1600}
+                    height={aspect === '1:1' ? 1600 : 1200}
+                    className="max-h-[74vh] w-auto object-contain bg-white border border-neutral-950 shadow-lg"
+                  />
+                </div>
+                <button
+                  onClick={() => {
+                    const idx = filteredPlates.findIndex(
+                      (p) => p.id === lightboxPlate.id
+                    );
+                    const nextIdx = (idx + 1) % filteredPlates.length;
+                    setLightboxPlate(filteredPlates[nextIdx]);
+                  }}
+                  className="px-3 py-6 bg-white hover:bg-neutral-950 hover:text-white border border-neutral-950 font-black text-sm shrink-0"
+                  title="다음 도판 (→)"
+                >
+                  →
+                </button>
+              </div>
+            </div>
           </div>
-        </details>
+        )}
+
+        {/* 통합 출처 표기 및 공공데이터 기준일 (중복 박스 단일화) */}
+        <section className="bg-white border border-neutral-950 p-5 mb-12 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center gap-3">
+            <div className="flex-1">
+              <h3 className="text-sm font-black text-neutral-950 mb-1">출처 표기 및 공공 공간정보 기준일</h3>
+              <p className="text-xs text-neutral-600 leading-relaxed">{ATTRIBUTION_TEXT}</p>
+            </div>
+            <button onClick={handleCopyAttribution} className="shrink-0 px-4 py-2 border border-neutral-950 text-xs font-black hover:bg-neutral-950 hover:text-white transition-colors">
+              {copied ? '복사됨 ✓' : '출처 문구 복사'}
+            </button>
+          </div>
+          <details className="border-t border-neutral-200 pt-3">
+            <summary className="text-xs font-black text-neutral-700 cursor-pointer hover:text-neutral-950">
+              세부 공공데이터 12종 출처 및 기준일 펼쳐보기 (보고서 참고문헌용)
+            </summary>
+            <div className="overflow-x-auto mt-3">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-neutral-300 text-neutral-500">
+                    <th className="py-2 pr-4 font-bold w-1/4">자료</th>
+                    <th className="py-2 pr-4 font-bold w-1/2">출처</th>
+                    <th className="py-2 font-bold w-1/4">기준</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200">
+                  {KOREA_OFFICIAL_DATA_SOURCES.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-neutral-50">
+                      <td className="py-2 pr-4 font-bold text-neutral-900">{row.category}</td>
+                      <td className="py-2 pr-4 text-neutral-700">{row.source}</td>
+                      <td className="py-2 text-neutral-600">{row.standardDate}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
       </div>
     </div>
   );

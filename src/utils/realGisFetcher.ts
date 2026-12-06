@@ -206,6 +206,7 @@ export interface RealSiteGisDataset {
   targetParcelPolygon: GisPoint[];
   targetParcelOffset: GisPoint;
   targetSiteAreaSqm: number;
+  targetSubParcels?: RealGisParcel[];
   targetJibun?: string;
   targetPnu?: string;
   targetJimokName?: string;
@@ -276,9 +277,238 @@ const PLATE_CLIP_RADIUS = 338;
 const gisCache = new Map<string, RealSiteGisDataset>();
 const inFlightRequests = new Map<string, Promise<RealSiteGisDataset>>();
 const activeBboxByCoord = new Map<string, [number, number, number, number]>();
+const customParcelsByCoord = new Map<string, RealGisParcel[]>();
+const customParcelListeners = new Set<() => void>();
 
 function coordKey(lat: number, lng: number): string {
   return `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+}
+
+/**
+ * Compute outer boundary hull of 1 or more merged cadastral parcels (`다중 필지 합필`).
+ * - For 1 parcel: returns its exact cadastral polygon.
+ * - For 2+ parcels: traces non-shared outer boundary edges when parcels touch,
+ *   or computes a clean Monotone Chain boundary hull around all vertices (never a crude axis box!).
+ */
+export function mergeParcelsIntoTargetSite(parcels: RealGisParcel[]): {
+  polygon: GisPoint[];
+  offset: GisPoint;
+  areaSqm: number;
+  jibunLabel: string;
+  avgPrice: number;
+  zoningName?: string;
+  jimokName?: string;
+  roadSide?: string;
+  topographyHeight?: string;
+  topographyForm?: string;
+  parcelCount: number;
+} | null {
+  if (!parcels || parcels.length === 0) return null;
+
+  if (parcels.length === 1) {
+    const p = parcels[0];
+    return {
+      polygon: p.points,
+      offset: { x: p.x, y: p.y },
+      areaSqm: Math.round(p.areaSqm || 0),
+      jibunLabel: p.jibun || '대상지',
+      avgPrice: p.officialPricePerSqm || 0,
+      zoningName: p.zoningName,
+      jimokName: p.jimokName,
+      roadSide: p.roadSide,
+      topographyHeight: p.topographyHeight,
+      topographyForm: p.topographyForm,
+      parcelCount: 1,
+    };
+  }
+
+  let totalArea = 0;
+  let weightedPriceSum = 0;
+  let pricedAreaSum = 0;
+  const worldPts: GisPoint[] = [];
+
+  // Directed edge cancellation for adjacent parcels (snapped to 1.5px grid)
+  const snap = (v: number) => Math.round(v / 1.5) * 1.5;
+  const ptKey = (p: GisPoint) => `${snap(p.x).toFixed(1)},${snap(p.y).toFixed(1)}`;
+  const edgeMap = new Map<string, { a: GisPoint; b: GisPoint }>();
+
+  parcels.forEach((p) => {
+    const aSqm = p.areaSqm || 0; // 면적 미상 필지는 합계에 넣지 않음
+    totalArea += aSqm;
+    if (p.officialPricePerSqm && p.officialPricePerSqm > 0) {
+      weightedPriceSum += p.officialPricePerSqm * aSqm;
+      pricedAreaSum += aSqm;
+    }
+    const wRing = p.points.map((pt) => ({
+      x: +(p.x + pt.x).toFixed(1),
+      y: +(p.y + pt.y).toFixed(1),
+    }));
+    // Ensure consistent clockwise winding in screen coords before edge cancellation
+    let signedArea = 0;
+    for (let i = 0; i < wRing.length; i++) {
+      const q = wRing[(i + 1) % wRing.length];
+      signedArea += wRing[i].x * q.y - q.x * wRing[i].y;
+    }
+    const oriented = signedArea < 0 ? [...wRing].reverse() : wRing;
+    oriented.forEach((pt, i) => {
+      worldPts.push(pt);
+      const next = oriented[(i + 1) % oriented.length];
+      const ka = ptKey(pt);
+      const kb = ptKey(next);
+      if (ka === kb) return;
+      const revKey = `${kb}->${ka}`;
+      if (edgeMap.has(revKey)) {
+        edgeMap.delete(revKey); // Shared internal boundary between adjacent parcels cancels out!
+      } else {
+        edgeMap.set(`${ka}->${kb}`, { a: pt, b: next });
+      }
+    });
+  });
+
+  if (worldPts.length < 3) return null;
+
+  // Attempt to chain remaining boundary edges into a single outer loop
+  let mergedWorldRing: GisPoint[] | null = null;
+  if (edgeMap.size >= 3) {
+    const adj = new Map<string, { a: GisPoint; b: GisPoint }[]>();
+    edgeMap.forEach((edge) => {
+      const ka = ptKey(edge.a);
+      const list = adj.get(ka) || [];
+      list.push(edge);
+      adj.set(ka, list);
+    });
+    // Pick leftmost-topmost vertex to guarantee outer boundary loop
+    let startEdge: { a: GisPoint; b: GisPoint } | null = null;
+    edgeMap.forEach((e) => {
+      if (
+        !startEdge ||
+        e.a.x < startEdge.a.x - 0.5 ||
+        (Math.abs(e.a.x - startEdge.a.x) <= 0.5 && e.a.y < startEdge.a.y)
+      ) {
+        startEdge = e;
+      }
+    });
+    if (startEdge) {
+      const loop: GisPoint[] = [];
+      const visited = new Set<string>();
+      let cur: { a: GisPoint; b: GisPoint } | undefined = startEdge;
+      const startK = ptKey((startEdge as { a: GisPoint; b: GisPoint }).a);
+      while (cur && loop.length < 400) {
+        const ek = `${ptKey(cur.a)}->${ptKey(cur.b)}`;
+        if (visited.has(ek)) break;
+        visited.add(ek);
+        loop.push(cur.a);
+        const nextK = ptKey(cur.b);
+        if (nextK === startK && loop.length >= 3) {
+          // Check if this single loop covers most of the parcels' bounding span
+          mergedWorldRing = loop;
+          break;
+        }
+        const candidates = (adj.get(nextK) || []).filter(
+          (c) => !visited.has(`${ptKey(c.a)}->${ptKey(c.b)}`)
+        );
+        cur = candidates[0];
+      }
+    }
+  }
+
+  // Fallback (or if parcels have tiny Surveying gaps so shared edges didn't touch): Monotone Chain Convex Hull
+  const computeConvexHull = (pts: GisPoint[]): GisPoint[] => {
+    const sorted = [...pts].sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y));
+    const cross = (o: GisPoint, a: GisPoint, b: GisPoint) =>
+      (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower: GisPoint[] = [];
+    for (const p of sorted) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+        lower.pop();
+      }
+      lower.push(p);
+    }
+    const upper: GisPoint[] = [];
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      const p = sorted[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+        upper.pop();
+      }
+      upper.push(p);
+    }
+    upper.pop();
+    lower.pop();
+    return lower.concat(upper);
+  };
+
+  const hull = computeConvexHull(worldPts);
+  // Verify traced loop covers at least 70% of hull bbox width/height (otherwise parcels weren't snapped together)
+  if (mergedWorldRing && mergedWorldRing.length >= 3 && hull.length >= 3) {
+    const span = (arr: GisPoint[]) => {
+      const xs = arr.map((p) => p.x);
+      const ys = arr.map((p) => p.y);
+      return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    };
+    if (span(mergedWorldRing) < span(hull) * 0.78) {
+      mergedWorldRing = hull;
+    }
+  } else {
+    mergedWorldRing = hull;
+  }
+
+  const finalWorld = mergedWorldRing && mergedWorldRing.length >= 3 ? mergedWorldRing : worldPts;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  finalWorld.forEach((p) => {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  });
+  const cx = +((minX + maxX) / 2).toFixed(1);
+  const cy = +((minY + maxY) / 2).toFixed(1);
+  const localPoly = finalWorld.map((p) => ({
+    x: +(p.x - cx).toFixed(1),
+    y: +(p.y - cy).toFixed(1),
+  }));
+
+  const primary = parcels[0];
+  return {
+    polygon: localPoly,
+    offset: { x: cx, y: cy },
+    areaSqm: Math.round(totalArea),
+    jibunLabel: `${primary.jibun || '대상지'} 외 ${parcels.length - 1}필지 합필`,
+    avgPrice: pricedAreaSum > 0 ? Math.round(weightedPriceSum / pricedAreaSum) : 0,
+    zoningName: parcels.find((p) => p.zoningName)?.zoningName,
+    jimokName: primary.jimokName,
+    roadSide: parcels.find((p) => p.roadSide)?.roadSide,
+    topographyHeight: primary.topographyHeight,
+    topographyForm: parcels.length > 1 ? '합필 부정형' : primary.topographyForm,
+    parcelCount: parcels.length,
+  };
+}
+
+export function setCustomTargetParcelsForCoord(
+  lat: number,
+  lng: number,
+  parcels: RealGisParcel[]
+): void {
+  const key = coordKey(lat, lng);
+  if (!parcels || parcels.length === 0) {
+    customParcelsByCoord.delete(key);
+  } else {
+    customParcelsByCoord.set(key, parcels);
+  }
+  customParcelListeners.forEach((fn) => fn());
+}
+
+export function getCustomTargetParcelsForCoord(
+  lat: number,
+  lng: number
+): RealGisParcel[] {
+  return customParcelsByCoord.get(coordKey(lat, lng)) || [];
+}
+
+export function subscribeCustomTargetParcels(listener: () => void): () => void {
+  customParcelListeners.add(listener);
+  return () => {
+    customParcelListeners.delete(listener);
+  };
 }
 
 /**
@@ -1205,17 +1435,20 @@ async function fetchNgiiElevationGrid(
   bbox: [number, number, number, number],
   pxPerMeter: number
 ): Promise<RealSiteElevationData> {
-  const cols = 24;
-  const rows = 24;
+  const cols = 28;
+  const rows = 28;
   const z = 15;
-  const centerTx = lonToTileX(lng, z);
-  const centerTy = latToTileY(lat, z);
+  const [westLng, southLat, eastLng, northLat] = bbox;
+  const minTx = lonToTileX(westLng, z);
+  const maxTx = lonToTileX(eastLng, z);
+  const minTy = latToTileY(northLat, z);
+  const maxTy = latToTileY(southLat, z);
 
   const loadTilePixels = (url: string): Promise<Uint8ClampedArray | null> =>
     new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      const timer = window.setTimeout(() => resolve(null), 4500);
+      const timer = window.setTimeout(() => resolve(null), 5000);
       img.onload = () => {
         window.clearTimeout(timer);
         try {
@@ -1240,19 +1473,32 @@ async function fetchNgiiElevationGrid(
       img.src = url;
     });
 
-  // Load center tile (and fallback to AWS Terrarium if needed)
-  let tileData = await loadTilePixels(
-    `https://kr.object.ncloudstorage.com/krdem/15/${centerTx}/${centerTy}.png?v=6`
-  );
-  let isRealNgiiDem = Boolean(tileData);
-
-  if (!tileData) {
-    tileData = await loadTilePixels(
-      `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/15/${centerTx}/${centerTy}.png`
-    );
+  // Load ALL z15 DEM tiles intersecting bbox (eliminates tile-edge clamping on wide radii!)
+  const tileCoords: [number, number][] = [];
+  for (let tx = minTx; tx <= maxTx; tx++) {
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      if (tileCoords.length < 16) tileCoords.push([tx, ty]);
+    }
   }
 
-  const [westLng, southLat, eastLng, northLat] = bbox;
+  const tileMap = new Map<string, Uint8ClampedArray>();
+  await Promise.all(
+    tileCoords.map(async ([tx, ty]) => {
+      let data = await loadTilePixels(
+        `https://kr.object.ncloudstorage.com/krdem/15/${tx}/${ty}.png?v=6`
+      );
+      if (!data) {
+        data = await loadTilePixels(
+          `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/15/${tx}/${ty}.png`
+        );
+      }
+      if (data) {
+        tileMap.set(`${tx}_${ty}`, data);
+      }
+    })
+  );
+  const isRealNgiiDem = tileMap.size > 0;
+
   const elevMatrix: number[][] = [];
   let minElevM = Infinity;
   let maxElevM = -Infinity;
@@ -1260,35 +1506,34 @@ async function fetchNgiiElevationGrid(
 
   const n = Math.pow(2, z);
   const sampleElevAtLatLng = (sLat: number, sLng: number): number => {
-    if (tileData) {
+    if (tileMap.size > 0) {
       const exactTx = ((sLng + 180) / 360) * n;
       const latRad = (sLat * Math.PI) / 180;
       const exactTy =
         ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) /
           2) *
         n;
-
-      const px = Math.max(
-        0,
-        Math.min(255, Math.floor((exactTx - centerTx) * 256))
-      );
-      const py = Math.max(
-        0,
-        Math.min(255, Math.floor((exactTy - centerTy) * 256))
-      );
-      const idx = (py * 256 + px) * 4;
-      const r = tileData[idx];
-      const g = tileData[idx + 1];
-      const b = tileData[idx + 2];
-      const a = tileData[idx + 3];
-      if (a > 0) {
-        const elev = r * 256 + g + b / 256 - 32768;
-        if (Number.isFinite(elev) && elev > -100 && elev < 3000) {
-          return +elev.toFixed(1);
+      const tx = Math.floor(exactTx);
+      const ty = Math.floor(exactTy);
+      const tData =
+        tileMap.get(`${tx}_${ty}`) ||
+        tileMap.get(`${lonToTileX(lng, z)}_${latToTileY(lat, z)}`);
+      if (tData) {
+        const px = Math.max(0, Math.min(255, Math.floor((exactTx - tx) * 256)));
+        const py = Math.max(0, Math.min(255, Math.floor((exactTy - ty) * 256)));
+        const idx = (py * 256 + px) * 4;
+        const r = tData[idx];
+        const g = tData[idx + 1];
+        const b = tData[idx + 2];
+        const a = tData[idx + 3];
+        if (a > 0) {
+          const elev = r * 256 + g + b / 256 - 32768;
+          if (Number.isFinite(elev) && elev > -100 && elev < 3000) {
+            return +elev.toFixed(1);
+          }
         }
       }
     }
-    // DEM 타일을 못 받으면 가짜 지형을 만들지 않고 평지(0m)로 둔다. (isRealNgiiDem=false로 표시됨)
     return 0;
   };
 
@@ -1556,13 +1801,18 @@ async function fetchOverpassElementsInBbox(
     5
   )}];(way["building"];way["highway"];way["leisure"="park"];way["landuse"="grass"];way["landuse"="forest"];way["natural"="water"];way["waterway"];node["railway"="station"];node["railway"="subway_entrance"];node["highway"="bus_stop"];node["amenity"];node["shop"];node["tourism"];);out body geom;`;
 
-  // 같은 출처 프록시(배포: Vercel 함수, 개발: Vite 프록시)를 먼저 쓴다
-  const endpoints = ['/overpass-api/api/interpreter'];
+  // 1순위: 같은 출처 프록시(Vercel 서버리스 / Vite 개발 프록시), 실패 또는 정적 호스팅(Surge 등 HTML 응답) 시 공식 공개 Overpass 미러로 즉시 폴백!
+  const endpoints = [
+    '/overpass-api/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+  ];
 
   for (const ep of endpoints) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+      const timeoutMs = ep.startsWith('/') ? 7000 : 16000;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       const resp = await fetch(ep, {
         method: 'POST',
         headers: {
@@ -1573,9 +1823,12 @@ async function fetchOverpassElementsInBbox(
       });
       clearTimeout(timer);
       if (resp.ok) {
-        const json = await resp.json();
-        if (json && Array.isArray(json.elements)) {
-          return json.elements;
+        const text = (await resp.text()).trimStart();
+        if (text.startsWith('{')) {
+          const json = JSON.parse(text);
+          if (json && Array.isArray(json.elements)) {
+            return json.elements;
+          }
         }
       }
     } catch {
@@ -1946,7 +2199,8 @@ export async function fetchRealSiteGisData(
         const distToCenter = Math.hypot(cx, cy);
         const props = feat.properties || {};
 
-        if (!targetParcelCandidate && distToCenter < 28) {
+        // 건물 외곽선으로 대지를 지어내지 않는다 (예전: 건물 ×1.18, 면적 ×1.4, 최소 180㎡ 가짜 대지)
+        if (false && !targetParcelCandidate && distToCenter < 28) {
           const areaSqm = Math.max(
             180,
             Math.round((areaPx2 * 1.4) / (pxPerMeter * pxPerMeter))
@@ -2388,6 +2642,50 @@ export async function fetchRealSiteGisData(
         { x: -34, y: 24 },
       ];
 
+      // 대상 필지: 주소 좌표를 품은 필지 → 없으면 경계까지 가장 가까운 대지(40m 이내, 도로·하천 제외)
+      {
+        const NON_SITE = /도로|하천|구거|제방|철도|유지/;
+        const segDist = (a: GisPoint, b: GisPoint) => {
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const t = Math.max(0, Math.min(1, (-a.x * dx - a.y * dy) / (dx * dx + dy * dy || 1)));
+          return Math.hypot(a.x + dx * t, a.y + dy * t);
+        };
+        let best: RealGisParcel | null = null;
+        let bestD = Infinity;
+        for (const p of parcels) {
+          if (NON_SITE.test(p.jimokName || '')) continue;
+          const w = p.points.map((q) => ({ x: p.x + q.x, y: p.y + q.y }));
+          if (w.length < 3) continue;
+          let d = isPointInPolygon({ x: 0, y: 0 }, w) ? 0 : Infinity;
+          if (d > 0) for (let i = 0; i < w.length; i++) d = Math.min(d, segDist(w[i], w[(i + 1) % w.length]));
+          if (d < bestD) {
+            bestD = d;
+            best = p;
+          }
+        }
+        targetParcelCandidate =
+          best && bestD / pxPerMeter <= 40
+            ? {
+                dist: bestD,
+                containsCenter: bestD === 0,
+                points: best.points,
+                offset: { x: best.x, y: best.y },
+                areaSqm: best.areaSqm,
+                jibun: best.jibun,
+                pnu: best.pnu,
+                jimokName: best.jimokName,
+                zoningName: best.zoningName,
+                officialPricePerSqm: best.officialPricePerSqm,
+                gosiYear: best.gosiYear,
+                landUseSituation: best.landUseSituation,
+                topographyHeight: best.topographyHeight,
+                topographyForm: best.topographyForm,
+                roadSide: best.roadSide,
+              }
+            : null;
+      }
+
       const cand = targetParcelCandidate as {
         dist: number;
         containsCenter: boolean;
@@ -2407,7 +2705,7 @@ export async function fetchRealSiteGisData(
       } | null;
       const targetParcelPolygon = cand?.points || defaultParcel;
       const targetParcelOffset = cand?.offset || { x: 0, y: 0 };
-      const targetSiteAreaSqm = cand?.areaSqm || 980;
+      const targetSiteAreaSqm = cand?.areaSqm || 0; // 0 = 대상 필지를 찾지 못함
 
       const centerZone =
         zoningPolygons.find((z) =>
@@ -2432,14 +2730,14 @@ export async function fetchRealSiteGisData(
         targetSiteAreaSqm,
         targetJibun: cand?.jibun,
         targetPnu: cand?.pnu,
-        targetJimokName: cand?.jimokName || '대 (대지)',
+        targetJimokName: cand?.jimokName,
         targetZoningName: cand?.zoningName || centerZone?.uname || undefined,
         targetOfficialPricePerSqm: cand?.officialPricePerSqm,
-        targetGosiYear: cand?.gosiYear || '2026',
+        targetGosiYear: cand?.gosiYear,
         targetLandUseSituation: cand?.landUseSituation,
-        targetTopographyHeight: cand?.topographyHeight || '평지',
-        targetTopographyForm: cand?.topographyForm || '사다리형',
-        targetRoadSide: cand?.roadSide || '소로한면',
+        targetTopographyHeight: cand?.topographyHeight,
+        targetTopographyForm: cand?.topographyForm,
+        targetRoadSide: cand?.roadSide,
         buildings,
         roads,
         roadPolygons,
@@ -2480,16 +2778,41 @@ export function getCachedOrFallbackGisData(
     4
   )}_${bbox[2].toFixed(4)}`;
 
+  const applyCustomParcels = (base: RealSiteGisDataset): RealSiteGisDataset => {
+    const customList = customParcelsByCoord.get(coordKey(lat, lng));
+    if (!customList || customList.length === 0) return base;
+    const merged = mergeParcelsIntoTargetSite(customList);
+    if (!merged) return base;
+    return {
+      ...base,
+      targetParcelPolygon: merged.polygon,
+      targetParcelOffset: merged.offset,
+      targetSiteAreaSqm: merged.areaSqm,
+      targetSubParcels: customList,
+      targetJibun: merged.jibunLabel,
+      targetZoningName: merged.zoningName || base.targetZoningName,
+      targetOfficialPricePerSqm:
+        merged.avgPrice > 0 ? merged.avgPrice : base.targetOfficialPricePerSqm,
+      targetJimokName: merged.jimokName || base.targetJimokName,
+      targetRoadSide: merged.roadSide || base.targetRoadSide,
+      targetTopographyHeight:
+        merged.topographyHeight || base.targetTopographyHeight,
+      targetTopographyForm: merged.topographyForm || base.targetTopographyForm,
+    };
+  };
+
   const existing = gisCache.get(cacheKey);
-  if (existing) return existing;
+  if (existing) return applyCustomParcels(existing);
 
   for (const [k, val] of gisCache.entries()) {
     if (k.startsWith(`${lat.toFixed(4)}_${lng.toFixed(4)}_`)) {
-      return val;
+      return applyCustomParcels(val);
     }
   }
 
-  return createMinimalEmptyGisDataset(lat, lng, radiusMeters, bbox);
+  return applyCustomParcels(
+    createMinimalEmptyGisDataset(lat, lng, radiusMeters, bbox)
+  );
 }
 
 function createMinimalEmptyGisDataset(
@@ -2512,7 +2835,7 @@ function createMinimalEmptyGisDataset(
       { x: -34, y: 24 },
     ],
     targetParcelOffset: { x: 0, y: 0 },
-    targetSiteAreaSqm: 980,
+    targetSiteAreaSqm: 0,
     buildings: [],
     roads: [],
     roadPolygons: [],

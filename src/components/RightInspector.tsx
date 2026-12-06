@@ -38,7 +38,12 @@ interface RightInspectorProps {
   onSendBackward: () => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
+  onAlignSelected?: (
+    dir: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom'
+  ) => void;
   bgSettings: BackgroundSettings;
+  showUnderlayMap?: boolean;
+  onToggleUnderlayMap?: () => void;
   onUpdateBgSettings: (newBg: Partial<BackgroundSettings>) => void;
   onOpenMapModal: () => void;
   layers: LayerItem[];
@@ -78,7 +83,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSendBackward,
   onDuplicateSelected,
   onDeleteSelected,
+  onAlignSelected,
   bgSettings,
+  showUnderlayMap,
+  onToggleUnderlayMap,
   onUpdateBgSettings,
   onOpenMapModal,
   layers,
@@ -223,6 +231,37 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <Ungroup className="w-4 h-4" />
                 <span>그룹 해제 (세부 벡터 개별 분리)</span>
               </button>
+            )}
+
+            {/* ALIGNMENT TOOLS (Single to Canvas / Multi-Selection Bounding Box) */}
+            {onAlignSelected && (
+              <div>
+                <div className="font-mono text-[10px] font-bold text-neutral-500 uppercase mb-1">
+                  정렬 (다중 선택 시 선택 영역 기준 · 단일 선택 시 캔버스 기준)
+                </div>
+                <div className="grid grid-cols-6 border border-neutral-950 text-[10px] font-bold">
+                  {(
+                    [
+                      ['left', '좌'],
+                      ['center-x', '가로중'],
+                      ['right', '우'],
+                      ['top', '상'],
+                      ['center-y', '세로중'],
+                      ['bottom', '하'],
+                    ] as const
+                  ).map(([dir, label], idx) => (
+                    <button
+                      key={dir}
+                      onClick={() => onAlignSelected(dir)}
+                      className={`py-1.5 bg-white hover:bg-neutral-950 hover:text-white text-neutral-950 transition-colors ${
+                        idx > 0 ? 'border-l border-neutral-950' : ''
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
             {/* Fill & Stroke Color Palette */}
@@ -563,6 +602,19 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         <div className="space-y-2">
+          {onToggleUnderlayMap && (
+            <button
+              onClick={onToggleUnderlayMap}
+              className={`w-full py-1.5 text-xs font-black border border-neutral-950 transition-colors ${
+                showUnderlayMap
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-white hover:bg-neutral-100 text-neutral-950'
+              }`}
+            >
+              위성 항공영상 밑그림 {showUnderlayMap ? '표시 중 (끄기)' : '켜기'}
+            </button>
+          )}
+
           <div className="flex items-center justify-between text-xs font-bold text-neutral-800">
             <span>위성/지적도 밑그림 투명도</span>
             <span className="font-mono">
