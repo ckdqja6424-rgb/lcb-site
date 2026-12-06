@@ -217,15 +217,30 @@ export const MapModal: React.FC<MapModalProps> = ({
 
   // Query exact VWorld Cadastral Parcel Polygon (`LP_PA_CBND_BUBUN`) at clicked coordinate!
   const fetchParcelAtLngLat = useCallback(
-    async (lng: number, lat: number, appendMerge: boolean) => {
+    async (lng: number, lat: number, appendMerge: boolean, addressHint?: string) => {
       if (!vworldApiKey) return;
       try {
         const domain = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
-        const rel = `/req/data?service=data&request=GetFeature&data=LP_PA_CBND_BUBUN&key=${vworldApiKey}&domain=${encodeURIComponent(
+        const base = `/req/data?service=data&request=GetFeature&data=LP_PA_CBND_BUBUN&key=${vworldApiKey}&domain=${encodeURIComponent(
           domain
-        )}&geomFilter=POINT(${lng} ${lat})&crs=EPSG:4326&format=json&size=1`;
-        const json = await fetchVWorldJson(rel);
-        const feat = json?.response?.result?.featureCollection?.features?.[0];
+        )}&crs=EPSG:4326&format=json`;
+        // 주소로 왔으면 주소 지번(PNU 끝자리)과 같은 필지를 주변 80m에서 먼저 찾는다.
+        // 지오코딩 좌표가 옆 도로·구거 위에 찍히는 경우가 많기 때문.
+        let feat: any = null;
+        const m = String(addressHint || '').match(/(?:^|\s)(산\s*)?(\d{1,4})(?:-(\d{1,4}))?\s*$/);
+        if (m) {
+          const suffix = (m[1] ? '2' : '1') + m[2].padStart(4, '0') + (m[3] || '0').padStart(4, '0');
+          const d = 0.0009;
+          const boxJson = await fetchVWorldJson(
+            `${base}&geomFilter=BOX(${lng - d},${lat - d},${lng + d},${lat + d})&size=1000`
+          );
+          const list: any[] = boxJson?.response?.result?.featureCollection?.features || [];
+          feat = list.find((f) => String(f?.properties?.pnu || '').endsWith(suffix)) || null;
+        }
+        if (!feat) {
+          const json = await fetchVWorldJson(`${base}&geomFilter=POINT(${lng} ${lat})&size=1`);
+          feat = json?.response?.result?.featureCollection?.features?.[0];
+        }
         if (!feat?.geometry) return;
         const gType = feat.geometry.type;
         const rawRing: number[][] =
@@ -389,7 +404,7 @@ export const MapModal: React.FC<MapModalProps> = ({
 
     const resizeTimer = window.setTimeout(() => {
       map.updateSize();
-      fetchParcelAtLngLat(coords.lng, coords.lat, false);
+      fetchParcelAtLngLat(coords.lng, coords.lat, false, selectedAddress);
     }, 60);
 
     // Click anywhere on the map: either add freehand vertex OR designate VWorld parcel (Shift+Click to merge!)
@@ -538,7 +553,7 @@ export const MapModal: React.FC<MapModalProps> = ({
       skipReverseGeocodeUntilRef.current = Date.now() + 800;
       setSelectedAddress(addressText);
       setCoords({ lat, lng });
-      fetchParcelAtLngLat(lng, lat, false);
+      fetchParcelAtLngLat(lng, lat, false, addressText);
 
       const map = olMapRef.current;
       if (map) {
