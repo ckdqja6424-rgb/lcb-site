@@ -10,6 +10,7 @@ import {
   generateSiteDiaDxfContent,
   renderSiteDiaPlateToCanvas,
 } from '../utils/sitediaPlates';
+import { walkshedLegendLabels } from '../utils/walkIsochrone';
 import {
   fetchRealSiteGisData,
   getCachedOrFallbackGisData,
@@ -229,7 +230,7 @@ const PlateCardCanvas: React.FC<{
                 className="w-2.5 h-2.5 border border-neutral-950"
                 style={{ backgroundColor: plate.id === 'building-use' ? (USE_PALETTES[plateStyle.palette] || USE_PALETTES.default).colors[i] ?? leg.color : leg.color }}
               />
-              {cleanLegend(leg.label)}
+              {plate.id === 'transit-walk' && walkshedLegendLabels(radiusMeters)[i] ? walkshedLegendLabels(radiusMeters)[i] : cleanLegend(leg.label)}
             </span>
           ))}
         </div>

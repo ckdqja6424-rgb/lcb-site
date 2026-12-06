@@ -19,6 +19,7 @@ import {
   isPointInPolygon,
 } from './realGisFetcher';
 import { sunPosition, shadowOffsetMeters, WINTER_SOLSTICE_DOY, SUMMER_SOLSTICE_DOY } from './solar';
+import { computeWalkshed, splitEdgeByBands, walkshedLegendLabels, WALK_BAND_COLORS, WALK_SPEED_M_PER_MIN } from './walkIsochrone';
 
 export type SiteDiaPlateId =
   | 'oma-axon-mass'
@@ -389,12 +390,14 @@ export const SITEDIA_PLATES: SiteDiaPlateMeta[] = [
     titleEn: 'TRANSIT & ISOCHRONE',
     category: 'ACCESS & INFRA',
     description:
-      '실제 지하철역·버스정류장 노드 위치 및 대지 중심 R=100m / R=250m 도보권역 동심원',
-    sourceLabel: 'OpenStreetMap Transit · 대중교통 DB',
+      '직선 원이 아니라 실제 도로망을 따라 대지 경계에서 걸어서 닿는 범위(등시선)와 정류장·역까지 보행 시간 — 분당 80m(4.8km/h), 신호 대기·경사 제외',
+    sourceLabel: 'VWorld 도로중심선 · 정류장/역 위치 · 보행 네트워크 계산',
     legends: [
+      { label: '가까운 권역', color: WALK_BAND_COLORS[0], ratio: 'WALK1' },
+      { label: '중간 권역', color: WALK_BAND_COLORS[1], ratio: 'WALK2' },
+      { label: '먼 권역', color: WALK_BAND_COLORS[2], ratio: 'WALK3' },
       { label: '지하철 출입구 (Subway)', color: '#0a0a0a', ratio: 'NODE' },
       { label: '버스 정류장 (Bus Stop)', color: '#2563eb', ratio: 'STOP' },
-      { label: '도보 3분권 (R=200m)', color: '#ef4444', ratio: 'WALK' },
     ],
   },
   {
@@ -1475,7 +1478,6 @@ export function populatePureVectorPlateOnCanvas(
   );
 
   if (
-    plateId === 'transit-walk' ||
     plateId === 'oma-axon-mass' ||
     plateId === 'cadastral-parcel'
   ) {
@@ -1484,7 +1486,7 @@ export function populatePureVectorPlateOnCanvas(
       top: cy,
       radius: 170,
       fill: 'transparent',
-      stroke: plateId === 'transit-walk' ? '#ef4444' : '#525252',
+      stroke: '#525252',
       strokeWidth: 1.5,
       strokeDashArray: [6, 5],
       originX: 'center',
@@ -1679,39 +1681,68 @@ export function populatePureVectorPlateOnCanvas(
   }
 
   if (plateId === 'transit-walk') {
-    const transitList = transits.slice(0, 6);
-    transitList.forEach((tr, idx) => {
-      if (Math.hypot(tr.x, tr.y) > 320) return;
+    // 실제 도로망을 따라 걸어서 닿는 범위 (권역마다 굵은 반투명 바탕 + 중심선 한 개씩)
+    const ws = computeWalkshed(gis);
+    const limits = ws.bandsMin.map((m) => m * WALK_SPEED_M_PER_MIN);
+    if (ws.ok) {
+      const ppm = gis.pxPerMeter || 1;
+      const pathFor = (pred: (band: number) => boolean) => {
+        const parts: string[] = [];
+        ws.edges.forEach((e) =>
+          splitEdgeByBands(e, limits).forEach((sg) => {
+            if (!pred(sg.band)) return;
+            parts.push(`M ${(cx + sg.p.x).toFixed(1)} ${(cy + sg.p.y).toFixed(1)} L ${(cx + sg.q.x).toFixed(1)} ${(cy + sg.q.y).toFixed(1)}`);
+          })
+        );
+        return parts.join(' ');
+      };
+      for (let b = limits.length - 1; b >= 0; b--) {
+        const d = pathFor((band) => band <= b);
+        if (!d) continue;
+        const glow = new fabric.Path(d, {
+          fill: '',
+          stroke: WALK_BAND_COLORS[b],
+          strokeWidth: Math.max(10, 22 * ppm),
+          strokeLineCap: 'round',
+          strokeLineJoin: 'round',
+          opacity: 0.28,
+          objectCaching: false,
+        });
+        canvas.add(styleVectorHandle(glow, `${plateId}-walkshed-area-${b}`, `도보 ${ws.bandsMin[b]}분권 (도로를 따라 ${limits[b]}m)`, '03_ZONING_GREEN_TOPO'));
+      }
+      limits.forEach((L, b) => {
+        const d = pathFor((band) => band === b);
+        if (!d) return;
+        const line = new fabric.Path(d, {
+          fill: '',
+          stroke: WALK_BAND_COLORS[b],
+          strokeWidth: 3.2,
+          strokeLineCap: 'round',
+          objectCaching: false,
+        });
+        canvas.add(styleVectorHandle(line, `${plateId}-walkshed-line-${b}`, `도보 ${ws.bandsMin[b]}분 안 도로 (${L}m)`, '02_PLATE_DIAGRAMS'));
+      });
+    }
 
-      // Dashed radial walking path from SITE to Transit Node
-      const walkLine = new fabric.Line(
-        [targetCenterX, targetCenterY, cx + tr.x, cy + tr.y],
-        {
-          stroke: tr.kind === 'subway' ? '#0a0a0a' : '#2563eb',
-          strokeWidth: 1.8,
-          strokeDashArray: [5, 4],
-          opacity: 0.75,
-        }
-      );
-      canvas.add(
-        styleVectorHandle(
-          walkLine,
-          `${plateId}-transit-walkline-${idx}`,
-          `도보 접근 동선: ${tr.name} (${tr.distMeters}m · 도보${tr.walkMinutes}분)`,
-          '02_PLATE_DIAGRAMS'
-        )
-      );
-
+    const ranked = transits
+      .map((tr, i) => ({ tr, m: ws.transitWalkM[i] }))
+      .filter((o) => Math.hypot(o.tr.x, o.tr.y) <= 320)
+      .sort((a, b) => a.m - b.m)
+      .slice(0, 6);
+    ranked.forEach(({ tr, m }, idx) => {
+      const walkTxt = Number.isFinite(m)
+        ? `도보 ${Math.max(1, Math.round(m / WALK_SPEED_M_PER_MIN))}분 · ${Math.round(m)}m`
+        : `직선 ${tr.distMeters}m`;
       const pin = createLandmarkPin(
         {
           strokeColor: tr.kind === 'subway' ? '#0a0a0a' : '#2563eb',
           fillColor: tr.kind === 'subway' ? '#0a0a0a' : '#2563eb',
-          badgeText: `${tr.name} (${tr.distMeters}m · 도보${tr.walkMinutes}분)`,
+          badgeText: `${tr.name} (${walkTxt})`,
         },
         `${plateId}-transit-pin-${idx}`
       );
       pin.set({ left: cx + tr.x, top: cy + tr.y });
-      pin.diagramLabel = `대중교통 노드: ${tr.name} (${tr.distMeters}m · 도보${tr.walkMinutes}분)`;
+      pin.diagramLabel = `대중교통 노드: ${tr.name} (${walkTxt})`;
       pin.vectorLayer = '02_PLATE_DIAGRAMS';
       pin.plateId = plateId;
       canvas.add(pin);
@@ -2323,6 +2354,31 @@ export function renderSiteDiaPlateToCanvas(
     ctx.restore();
   });
 
+  // 2-1. 도보 등시선 바탕 (도로를 따라 닿는 범위를 굵고 옅게 — 건물 아래)
+  const walkshed = plateId === 'transit-walk' ? computeWalkshed(gis) : null;
+  const walkLimits = walkshed ? walkshed.bandsMin.map((m) => m * WALK_SPEED_M_PER_MIN) : [];
+  if (walkshed?.ok) {
+    const ppm = gis.pxPerMeter || 1;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let b = walkLimits.length - 1; b >= 0; b--) {
+      ctx.strokeStyle = WALK_BAND_COLORS[b];
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = Math.max(10, 22 * ppm);
+      ctx.beginPath();
+      walkshed.edges.forEach((e) => {
+        splitEdgeByBands(e, walkLimits).forEach((sg) => {
+          if (sg.band > b) return;
+          ctx.moveTo(sg.p.x, sg.p.y);
+          ctx.lineTo(sg.q.x, sg.q.y);
+        });
+      });
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 3. 실제 태양 위치로 계산한 그림자 (동지 기준) — 건물보다 먼저 그림
   if (plateId === 'sun-shadow' || plateId === 'oma-axon-mass') {
     const ppm = gis.pxPerMeter || 1;
@@ -2471,28 +2527,68 @@ export function renderSiteDiaPlateToCanvas(
     });
   }
 
+  if (plateId === 'transit-walk' && walkshed?.ok) {
+    // 권역별 도로 중심선 (경계에서 색이 정확히 바뀜)
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 3.2;
+    walkLimits.forEach((_, b) => {
+      ctx.strokeStyle = WALK_BAND_COLORS[b];
+      ctx.beginPath();
+      walkshed.edges.forEach((e) => {
+        splitEdgeByBands(e, walkLimits).forEach((sg) => {
+          if (sg.band !== b) return;
+          ctx.moveTo(sg.p.x, sg.p.y);
+          ctx.lineTo(sg.q.x, sg.q.y);
+        });
+      });
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    // 가까운 정류장·역 4곳에 실제 보행 시간 표기
+    const labeled = gis.transits
+      .map((tr, i) => ({ tr, m: walkshed.transitWalkM[i] }))
+      .filter((o) => Number.isFinite(o.m) && Math.hypot(o.tr.x, o.tr.y) < 330)
+      .sort((a, b) => a.m - b.m)
+      .slice(0, 4);
+    ctx.save();
+    ctx.font = `700 13px ${FONT_FAMILY}`;
+    labeled.forEach(({ tr, m }) => {
+      const nm = tr.name.replace(/\(.*?\)/g, '').trim();
+      const txt = `${nm.length > 10 ? nm.slice(0, 9) + '…' : nm} 도보 ${Math.max(1, Math.round(m / WALK_SPEED_M_PER_MIN))}분`;
+      const tw = ctx.measureText(txt).width;
+      const x = tr.x + 10, y = tr.y - 10;
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(x - 4, y - 13, tw + 8, 18);
+      ctx.fillStyle = tr.kind === 'subway' ? '#0a0a0a' : '#1d4ed8';
+      ctx.fillText(txt, x, y);
+    });
+    ctx.restore();
+  }
+
+  if (plateId === 'transit-walk' && walkshed && !walkshed.ok) {
+    ctx.save();
+    ctx.font = `700 15px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#525252';
+    ctx.fillText('도로망 자료가 없어 도보 권역을 계산하지 못했습니다', 0, -300);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  }
+
   if (plateId === 'oma-axon-mass' || plateId === 'transit-walk') {
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 136, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (plateId === 'oma-axon-mass') {
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 136, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
-    gis.transits.slice(0, 8).forEach((tr) => {
-      if (plateId === 'transit-walk') {
-        ctx.save();
-        ctx.strokeStyle = tr.kind === 'subway' ? '#0a0a0a' : '#2563eb';
-        ctx.lineWidth = 1.4;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(tr.x, tr.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-
+    gis.transits.slice(0, plateId === 'transit-walk' ? 30 : 8).forEach((tr) => {
       ctx.fillStyle = tr.kind === 'subway' ? '#0a0a0a' : '#2563eb';
       ctx.beginPath();
       ctx.arc(tr.x, tr.y, 6, 0, Math.PI * 2);
@@ -2657,7 +2753,9 @@ export function renderSiteDiaPlateToCanvas(
         ? label.replace(/^.*\(([^)]+)\)$/, '$1')
         : label.replace(/\s*\([A-Za-z][^)]*\)\s*$/, '');
     const box = 13 * u;
-    plateMeta.legends.forEach((leg, i) => {
+    const walkLabels = plateId === 'transit-walk' ? walkshedLegendLabels(radiusMeters, walkshed?.bandsMin) : [];
+    plateMeta.legends.forEach((leg0, i) => {
+      const leg = walkLabels[i] ? { ...leg0, label: walkLabels[i] } : leg0;
       const lx = 24 * u + i * colW;
       ctx.fillStyle = plateId === 'building-use' ? useCols[i] ?? leg.color : leg.color;
       ctx.strokeStyle = '#0a0a0a';
