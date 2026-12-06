@@ -445,7 +445,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
     };
   }, [lat, lng, radiusMeters]);
 
-  const gis: RealSiteGisDataset = useMemo(
+  const gisRaw: RealSiteGisDataset = useMemo(
     () => getCachedOrFallbackGisData(lat, lng, radiusMeters),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lat, lng, radiusMeters, gisVersion, combinedParcels]
@@ -467,17 +467,46 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       }
     }
     return {
-      polygon: gis.targetParcelPolygon,
-      offset: gis.targetParcelOffset,
-      areaSqm: gis.targetSiteAreaSqm,
-      jibunLabel: gis.targetJibun || '대상지',
+      polygon: gisRaw.targetParcelPolygon,
+      offset: gisRaw.targetParcelOffset,
+      areaSqm: gisRaw.targetSiteAreaSqm,
+      jibunLabel: gisRaw.targetJibun || '대상지',
       avgPrice:
-        gis.targetOfficialPricePerSqm ||
+        gisRaw.targetOfficialPricePerSqm ||
         selectedParcel?.officialPricePerSqm ||
         0,
-      parcelCount: gis.targetSubParcels?.length || 1,
+      parcelCount: gisRaw.targetSubParcels?.length || 1,
     };
-  }, [gis, combinedParcels, selectedParcel]);
+  }, [gisRaw, combinedParcels, selectedParcel]);
+
+  // 대지 안 기존 건물 숨기기 — 신축 계획 시 철거 전제. 모든 2D/3D·그림자·내보내기에 반영
+  const [hideSiteBuildings, setHideSiteBuildings] = useState<boolean>(() => {
+    try { return localStorage.getItem('lcb_hide_site_bldgs') !== '0'; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('lcb_hide_site_bldgs', hideSiteBuildings ? '1' : '0'); } catch { /* ignore */ }
+  }, [hideSiteBuildings]);
+  const siteBuildingIds = useMemo(() => {
+    const ids = new Set<string>();
+    const poly = activeTargetSite.polygon;
+    if (!poly || poly.length < 3) return ids;
+    const ring = poly.map((p) => ({ x: activeTargetSite.offset.x + p.x, y: activeTargetSite.offset.y + p.y }));
+    for (const b of gisRaw.buildings) {
+      const pts = (b.points || []).map((p) => ({ x: b.x + p.x, y: b.y + p.y }));
+      const inside = pts.filter((p) => isPointInPolygon(p, ring)).length;
+      if (isPointInPolygon({ x: b.x, y: b.y }, ring) || (pts.length > 0 && inside / pts.length > 0.5)) {
+        ids.add(b.id);
+      }
+    }
+    return ids;
+  }, [gisRaw, activeTargetSite]);
+  const gis: RealSiteGisDataset = useMemo(
+    () =>
+      hideSiteBuildings && siteBuildingIds.size > 0
+        ? { ...gisRaw, buildings: gisRaw.buildings.filter((b) => !siteBuildingIds.has(b.id)) }
+        : gisRaw,
+    [gisRaw, hideSiteBuildings, siteBuildingIds]
+  );
 
   // Auto-resolve exact 19-digit PNU from VWorld + 365-day ERA5 Real Climate & Wind Rose whenever coordinates change
   useEffect(() => {
@@ -3275,6 +3304,23 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                 />
               </label>
             </div>
+            <label
+              className="flex items-center justify-between gap-2 cursor-pointer text-[10px]"
+              title="대지 경계 안에 중심(또는 면적 절반 이상)이 있는 기존 건물을 2D·3D·그림자·일조·내보내기에서 모두 뺍니다 (철거 전제)"
+            >
+              <span className="text-neutral-400">
+                대지 안 기존 건물 숨기기
+                <span className="text-neutral-600">
+                  {siteBuildingIds.size > 0 ? ` · ${siteBuildingIds.size}동` : ' · 해당 없음'}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={hideSiteBuildings}
+                onChange={(e) => setHideSiteBuildings(e.target.checked)}
+                className="accent-red-500"
+              />
+            </label>
             {enableNewMass && (
               <div className="space-y-2 pt-1 border-t border-neutral-800">
                 {/* Alt A / B / C Quick Switcher */}
