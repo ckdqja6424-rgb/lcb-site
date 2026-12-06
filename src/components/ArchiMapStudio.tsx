@@ -1509,8 +1509,10 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       const sunVecX = Math.sin(sunAzRad);
       const sunVecY = -Math.cos(sunAzRad);
 
+      // 2D 환경분석을 켜면 건물은 옅은 무채색으로 — 분석 색이 주인공이 되게
+      const envNeutral = activeEnvId !== 'none' && viewMode === '2d' && envGridResult.cells.length > 0;
       sortedBldgs.forEach((b) => {
-        const fill = getBuildingColor(b);
+        const fill = envNeutral ? 'rgba(245,245,244,0.92)' : getBuildingColor(b);
         const isSel = selectedBuilding?.id === b.id;
         const impactInfo =
           enableNewMass && highlightSolarImpact

@@ -1,4 +1,5 @@
 import { sunPosition, WINTER_SOLSTICE_DOY } from './solar';
+import { computeWalkshed, WALK_SPEED_M_PER_MIN } from './walkIsochrone';
 import {
   GisPoint,
   RealGisBuilding,
@@ -228,15 +229,16 @@ export const ARCHIMAP_17_ENV_ANALYSES: ArchiEnvMeta[] = [
   {
     id: 'env_walk',
     code: 'ENV 12',
-    labelKo: '도보 거리권 (직선)',
-    labelEn: 'WALKING DISTANCE (RADIAL)',
+    labelKo: '도보 시간 (도로망)',
+    labelEn: 'WALKING TIME (NETWORK)',
     unit: '분',
     description:
-      '대지 중심에서 직선거리를 분당 67m(시속 4km)로 나눈 도보 시간 — 실제 도로 경로가 아니라 반경 기준',
+      '대지 경계에서 도로중심선을 따라 걸어간 거리를 분당 80m(4.8km/h)로 나눈 시간 — 도로에서 30m 넘게 떨어진 곳은 비워 둠 · 신호 대기·경사 제외',
     stops: [
-      { v: 3, color: '#6d28d9', label: '도보 3분 (200m 역세/초근접)' },
-      { v: 5, color: '#8b5cf6', label: '도보 5분 (330m 근린권)' },
-      { v: 10, color: '#c4b5fd', label: '도보 10분 (670m 생활권)' },
+      { v: 1, color: '#b91c1c', label: '도보 1분 (80m)' },
+      { v: 3, color: '#f97316', label: '도보 3분 (240m)' },
+      { v: 5, color: '#facc15', label: '도보 5분 (400m)' },
+      { v: 10, color: '#e5e7eb', label: '도보 10분 (800m)' },
     ],
   },
   {
@@ -550,6 +552,26 @@ export function computeEnvironmentalAnalysisGrid(
   const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
 
   // 동지 08:00~15:30, 30분 간격 태양 (화면 좌표: x=동, y=남)
+  // 도보 시간: 도로망 보행 거리(대지 경계 출발)가 계산된 점들을 격자 해시에 담아 둠
+  const walkBucketPx = 30 * pxPerM;
+  const walkBuckets = new Map<string, { x: number; y: number; d: number }[]>();
+  if (analysisId === 'env_walk') {
+    const ws = computeWalkshed(gis);
+    if (ws.ok) {
+      const put = (x: number, y: number, d: number) => {
+        if (!Number.isFinite(d)) return;
+        const k = `${Math.floor(x / walkBucketPx)}_${Math.floor(y / walkBucketPx)}`;
+        let arr = walkBuckets.get(k);
+        if (!arr) walkBuckets.set(k, (arr = []));
+        arr.push({ x, y, d });
+      };
+      ws.edges.forEach((e) => {
+        put(e.a.x, e.a.y, e.da);
+        put((e.a.x + e.b.x) / 2, (e.a.y + e.b.y) / 2, (e.da + e.db) / 2);
+      });
+    }
+  }
+
   const winterSuns: { dx: number; dy: number; tanAlt: number }[] = [];
   const shadeObstacles: { x: number; y: number; r: number; h: number }[] = [];
   if (analysisId === 'env_sunhr') {
@@ -769,8 +791,20 @@ export function computeEnvironmentalAnalysisGrid(
           break;
         }
         case 'env_walk': {
-          const distFromSiteM = Math.hypot(cx, cy) / pxPerM;
-          val = +(distFromSiteM / 67).toFixed(1); // walking minutes at 4km/h (67m/min)
+          // 가장 가까운 도로 지점까지의 보행 거리 + 거기서 셀까지 직선 (30m 이내만)
+          const bx = Math.floor(cx / walkBucketPx), by = Math.floor(cy / walkBucketPx);
+          let best = Infinity;
+          for (let ox = -1; ox <= 1; ox++)
+            for (let oy = -1; oy <= 1; oy++) {
+              const arr = walkBuckets.get(`${bx + ox}_${by + oy}`);
+              if (!arr) continue;
+              for (const q of arr) {
+                const g = Math.hypot(q.x - cx, q.y - cy) / pxPerM;
+                if (g <= 30 && q.d + g < best) best = q.d + g;
+              }
+            }
+          if (!Number.isFinite(best)) continue; // 도로에서 먼 곳(블록 안쪽)·닿지 않는 곳은 비움
+          val = +(best / WALK_SPEED_M_PER_MIN).toFixed(1);
           break;
         }
         case 'env_flood': {
@@ -821,7 +855,7 @@ export function computeEnvironmentalAnalysisGrid(
         h: stepPx + 0.8,
         value: val,
         color: interpolateStopColor(val, meta.stops),
-        alpha: analysisId === 'env_walk' ? 0.36 : 0.56,
+        alpha: analysisId === 'env_walk' ? 0.62 : 0.56,
         windAngleDeg,
       });
     }
