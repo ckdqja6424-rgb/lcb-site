@@ -503,12 +503,56 @@ function pnuSuffixFromAddress(address?: string): string | null {
   return (m[1] ? '2' : '1') + m[2].padStart(4, '0') + (m[3] || '0').padStart(4, '0');
 }
 
+/** 각 사용자 지정 필지가 어느 화면 범위(bbox)의 픽셀 좌표로 만들어졌는지 — 범위를 바꾸면 다시 투영한다 */
+const parcelSourceBbox = new WeakMap<RealGisParcel, [number, number, number, number]>();
+
+function sameBbox(a: [number, number, number, number], b: [number, number, number, number]): boolean {
+  return a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+}
+
+/** 한 bbox의 캔버스 좌표 → 다른 bbox의 캔버스 좌표 (Web Mercator 기준, 둘 다 1120×768) */
+function reprojectCanvasPoint(
+  pt: GisPoint,
+  from: [number, number, number, number],
+  to: [number, number, number, number]
+): GisPoint {
+  const [fMinX, fMinY] = fromLonLat([from[0], from[1]]);
+  const [fMaxX, fMaxY] = fromLonLat([from[2], from[3]]);
+  const [tMinX, tMinY] = fromLonLat([to[0], to[1]]);
+  const [tMaxX, tMaxY] = fromLonLat([to[2], to[3]]);
+  const mx = fMinX + (pt.x / CANVAS_W + 0.5) * (fMaxX - fMinX);
+  const my = fMaxY - (pt.y / CANVAS_H + 0.5) * (fMaxY - fMinY);
+  return {
+    x: +(((mx - tMinX) / Math.max(1e-3, tMaxX - tMinX) - 0.5) * CANVAS_W).toFixed(1),
+    y: +(((tMaxY - my) / Math.max(1e-3, tMaxY - tMinY) - 0.5) * CANVAS_H).toFixed(1),
+  };
+}
+
+function reprojectParcel(
+  p: RealGisParcel,
+  to: [number, number, number, number]
+): RealGisParcel {
+  const from = parcelSourceBbox.get(p);
+  if (!from || sameBbox(from, to)) return p;
+  const center = reprojectCanvasPoint({ x: p.x, y: p.y }, from, to);
+  const points = p.points.map((pt) => {
+    const w = reprojectCanvasPoint({ x: p.x + pt.x, y: p.y + pt.y }, from, to);
+    return { x: +(w.x - center.x).toFixed(1), y: +(w.y - center.y).toFixed(1) };
+  });
+  return { ...p, x: center.x, y: center.y, points };
+}
+
 export function setCustomTargetParcelsForCoord(
   lat: number,
   lng: number,
-  parcels: RealGisParcel[]
+  parcels: RealGisParcel[],
+  sourceBbox?: [number, number, number, number]
 ): void {
   const key = coordKey(lat, lng);
+  const src = sourceBbox || computeDefaultCanvasBbox(lat, lng, 250);
+  (parcels || []).forEach((p) => {
+    if (!parcelSourceBbox.has(p)) parcelSourceBbox.set(p, src);
+  });
   if (!parcels || parcels.length === 0) {
     customParcelsByCoord.delete(key);
   } else {
@@ -2814,8 +2858,9 @@ export function getCachedOrFallbackGisData(
   )}_${bbox[2].toFixed(4)}`;
 
   const applyCustomParcels = (base: RealSiteGisDataset): RealSiteGisDataset => {
-    const customList = customParcelsByCoord.get(coordKey(lat, lng));
-    if (!customList || customList.length === 0) return base;
+    const rawList = customParcelsByCoord.get(coordKey(lat, lng));
+    if (!rawList || rawList.length === 0) return base;
+    const customList = rawList.map((p) => reprojectParcel(p, base.bbox));
     const merged = mergeParcelsIntoTargetSite(customList);
     if (!merged) return base;
     return {

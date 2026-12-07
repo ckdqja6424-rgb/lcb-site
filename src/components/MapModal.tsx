@@ -769,7 +769,7 @@ export const MapModal: React.FC<MapModalProps> = ({
             }
           );
         });
-        setCustomTargetParcelsForCoord(coords.lat, coords.lng, convertedParcels);
+        setCustomTargetParcelsForCoord(coords.lat, coords.lng, convertedParcels, ds.bbox);
       } else {
         setCustomTargetParcelsForCoord(coords.lat, coords.lng, []);
       }

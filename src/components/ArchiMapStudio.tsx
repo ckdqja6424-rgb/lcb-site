@@ -314,7 +314,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   ) => {
     setCombinedParcels((prev) => {
       const next = updater(prev);
-      setCustomTargetParcelsForCoord(lat, lng, next);
+      setCustomTargetParcelsForCoord(lat, lng, next, gisRaw.bbox);
       return next;
     });
   };
@@ -454,7 +454,8 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
   // Active Target Site (Supports single parcel OR true boundary-merged multi-parcel 합필!)
   const activeTargetSite = useMemo(() => {
     if (combinedParcels.length > 0) {
-      const merged = mergeParcelsIntoTargetSite(combinedParcels);
+      // gisRaw.targetSubParcels = 현재 범위(bbox)로 다시 투영된 필지
+      const merged = mergeParcelsIntoTargetSite(gisRaw.targetSubParcels?.length ? gisRaw.targetSubParcels : combinedParcels);
       if (merged) {
         return {
           polygon: merged.polygon,
@@ -1491,7 +1492,7 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
       ctx.save();
       // Highlight individual combined parcels if multi-parcel 합필 is active
       if (combinedParcels.length > 1) {
-        combinedParcels.forEach((cp) => {
+        (gisRaw.targetSubParcels?.length ? gisRaw.targetSubParcels : combinedParcels).forEach((cp) => {
           ctx.beginPath();
           cp.points.forEach((pt, i) => {
             const proj = projectPt(cp.x + pt.x, cp.y + pt.y, 0.25);
