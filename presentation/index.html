@@ -464,7 +464,30 @@
   </aside>
 </section>
 
-<!-- 9. 배운 점 -->
+<!-- 9. 사례 5: 첫 화면 -->
+<section class="slide">
+  <div class="kicker">프롬프트 사례 ⑤ 첫 화면</div>
+  <h2>정확한 용어를 몰라도, 느낌만 말하면 됐다</h2>
+  <div class="row c2">
+    <div class="shotbox">
+      <div class="ask">사이트 들어가면 처음부터 기능이 나오지 않고 어떤 사이트인지 대충 보여주는 페이지… 정확한 용어는 모르겠는데</div>
+      <img class="shot" src="img/landing.jpg" alt="소개(랜딩) 페이지" style="object-position:left top" />
+      <div class="fix"><p><b>결과</b> 이걸 <b>랜딩 페이지</b>라고 부른다는 것까지 알려 주고, 3D 도시 모션 + 시작 버튼 2개로 제작</p></div>
+    </div>
+    <div class="shotbox">
+      <div class="ask">건물들 띄어나오는 모션그래픽의 건물들이 한쪽면이 없는것들이 보이네</div>
+      <img class="shot" src="img/landing-city.png" alt="벽이 모두 그려진 도시" style="object-position:center" />
+      <div class="fix"><p><b>원인</b> 안 보이는 벽을 숨기는 계산이 <b>회전을 반영하지 않음</b> → 화면 기준으로 다시 계산</p></div>
+    </div>
+  </div>
+  <div class="foot"><span class="brand"><span class="logo">LCB</span>LCB SITE <span style="font-weight:600;color:var(--mute);margin-left:10px">20213303 임창범</span></span><span>09</span></div>
+  <aside class="notes">
+    마지막 사례는 첫 화면입니다. 저는 "랜딩 페이지"라는 용어도 몰랐는데, 느낌만 설명했더니 AI가 용어를 알려 주면서 소개 화면을 만들었습니다.
+    그리고 건물 한쪽 면이 비어 보인다고 한 줄 말했더니, 도시가 회전할 때 뒷면을 숨기는 계산이 틀렸다는 원인을 찾아 고쳤습니다.
+  </aside>
+</section>
+
+<!-- 10. 배운 점 -->
 <section class="slide">
   <div class="kicker">배운 점</div>
   <h2>AI에게 잘 시키는 법 4가지</h2>
@@ -474,13 +497,13 @@
     <div class="stat"><div class="num">03</div><h3>결정은 내가, 작업은 AI가</h3><p>디자인은 예시를 받아 직접 고르고, 구현·확인·배포는 맡겼다</p></div>
     <div class="stat"><div class="num">04</div><h3>규칙은 처음에 한 번</h3><p>권한 범위·키 보안·데이터 정직성을 먼저 정하니 매번 확인할 필요가 없었다</p></div>
   </div>
-  <div class="foot"><span class="brand"><span class="logo">LCB</span>LCB SITE <span style="font-weight:600;color:var(--mute);margin-left:10px">20213303 임창범</span></span><span>09</span></div>
+  <div class="foot"><span class="brand"><span class="logo">LCB</span>LCB SITE <span style="font-weight:600;color:var(--mute);margin-left:10px">20213303 임창범</span></span><span>10</span></div>
   <aside class="notes">
     정리하면 네 가지를 배웠습니다. 설명보다 스크린샷, "고쳐줘"보다 "이거 뭐야", 결정은 내가 하고 작업은 AI에게, 그리고 규칙은 처음에 한 번만 정하기.
   </aside>
 </section>
 
-<!-- 10. 마무리 -->
+<!-- 11. 마무리 -->
 <section class="slide cover">
   <canvas class="city" data-seed="21"></canvas>
   <div>
