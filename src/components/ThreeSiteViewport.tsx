@@ -251,18 +251,83 @@ function buildExtrudedPrismGeometry(
     pushTri(x0, yBottom, z0, x1, yTop, z1, x0, yTop, z0);
   }
 
-  for (let i = 0; i < n; i++) {
-    const next = (i + 1) % n;
-    const [x0, z0] = pts[i];
-    const [x1, z1] = pts[next];
-    pushTri(cx, yTop, cz, x0, yTop, z0, x1, yTop, z1);
-    pushTri(cx, yBottom, cz, x1, yBottom, z1, x0, yBottom, z0);
-  }
+  // 윗면·아랫면: 오목한 모양(도로망·ㄱ자 건물)도 바깥으로 삐져나가지 않게 귀자르기 삼각분할
+  void cx;
+  void cz;
+  const tris = THREE.ShapeUtils.triangulateShape(
+    pts.map(([x, z]) => new THREE.Vector2(x, -z)),
+    []
+  );
+  tris.forEach(([a, b, c]) => {
+    const [ax, az] = pts[a];
+    let [bx, bz] = pts[b];
+    let [qx, qz] = pts[c];
+    // 윗면 법선이 +Y를 향하도록 (a→b→c)를 정렬: (b-a)×(c-a)의 y = dz1*dx2 - dx1*dz2
+    if ((bz - az) * (qx - ax) - (bx - ax) * (qz - az) < 0) {
+      [bx, bz, qx, qz] = [qx, qz, bx, bz];
+    }
+    pushTri(ax, yTop, az, bx, yTop, bz, qx, yTop, qz);
+    pushTri(ax, yBottom, az, qx, yBottom, qz, bx, yBottom, bz);
+  });
 
   geom.setAttribute(
     'position',
     new THREE.Float32BufferAttribute(positions, 3)
   );
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * 지형 위에 얇게 덮이는 면(도로·필지·녹지). 한 높이의 평판이 아니라
+ * 꼭짓점마다 지형 높이를 따라가서 경사지에서 떠 있거나 묻히지 않는다.
+ */
+function buildDrapedSurfaceGeometry(
+  ringXZ: [number, number][],
+  heightAt: (xm: number, zm: number) => number,
+  offsetM: number,
+  maxEdgeM: number
+): THREE.BufferGeometry {
+  const pts = [...ringXZ];
+  if (pts.length > 3) {
+    const a = pts[0];
+    const b = pts[pts.length - 1];
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01) pts.pop();
+  }
+  const geom = new THREE.BufferGeometry();
+  if (pts.length < 3) return geom;
+  const tris = THREE.ShapeUtils.triangulateShape(
+    pts.map(([x, z]) => new THREE.Vector2(x, -z)),
+    []
+  );
+  const positions: number[] = [];
+  const emit = (a: [number, number], b: [number, number], c: [number, number], depth: number) => {
+    const ab = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const bc = Math.hypot(b[0] - c[0], b[1] - c[1]);
+    const ca = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const longest = Math.max(ab, bc, ca);
+    if (longest > maxEdgeM && depth < 9) {
+      // 가장 긴 변을 반으로 나눠 지형 굴곡을 따라가게
+      if (longest === ab) {
+        const m: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        emit(a, m, c, depth + 1);
+        emit(m, b, c, depth + 1);
+      } else if (longest === bc) {
+        const m: [number, number] = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
+        emit(a, b, m, depth + 1);
+        emit(a, m, c, depth + 1);
+      } else {
+        const m: [number, number] = [(c[0] + a[0]) / 2, (c[1] + a[1]) / 2];
+        emit(a, b, m, depth + 1);
+        emit(m, b, c, depth + 1);
+      }
+      return;
+    }
+    const up = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]) >= 0;
+    (up ? [a, b, c] : [a, c, b]).forEach(([x, z]) => positions.push(x, heightAt(x, z) + offsetM, z));
+  };
+  tris.forEach(([i, j, k]) => emit(pts[i], pts[j], pts[k], 0));
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.computeVertexNormals();
   return geom;
 }
@@ -651,6 +716,32 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     }
     terrainGeom.computeVertexNormals();
 
+    // 지형 메시와 똑같은 높이(격자 꼭짓점 사이 선형보간) — 덮는 면·건물 바닥이 지형과 맞도록
+    const terrainVertH: number[] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const xm = -halfSpanM + (c / (cols - 1)) * spanMeters;
+        const zm = -halfSpanM + (r / (rows - 1)) * spanMeters;
+        terrainVertH.push(sampleElevM(xm * pxPerM, zm * pxPerM));
+      }
+    }
+    const terrainHeightAt = (xm: number, zm: number): number => {
+      const u = Math.max(0, Math.min(cols - 1, ((xm + halfSpanM) / spanMeters) * (cols - 1)));
+      const v = Math.max(0, Math.min(rows - 1, ((zm + halfSpanM) / spanMeters) * (rows - 1)));
+      const c0 = Math.min(cols - 2, Math.floor(u));
+      const r0 = Math.min(rows - 2, Math.floor(v));
+      const fu = u - c0;
+      const fv = v - r0;
+      const h00 = terrainVertH[r0 * cols + c0];
+      const h10 = terrainVertH[r0 * cols + c0 + 1];
+      const h01 = terrainVertH[(r0 + 1) * cols + c0];
+      const h11 = terrainVertH[(r0 + 1) * cols + c0 + 1];
+      return (h00 * (1 - fu) + h10 * fu) * (1 - fv) + (h01 * (1 - fu) + h11 * fu) * fv;
+    };
+    const drapeStepM = Math.max(2, spanMeters / (cols - 1) / 2);
+    const drape = (ring: [number, number][], offsetM: number) =>
+      buildDrapedSurfaceGeometry(ring, terrainHeightAt, offsetM, drapeStepM);
+
     const terrainMat = new THREE.MeshStandardMaterial({
       color:
         showUnderlay && underlayTexture
@@ -674,17 +765,12 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         if (!p.points || p.points.length < 3) return;
         const ring = clipToXZ(p.points.map((pt) => ({ x: p.x + pt.x, y: p.y + pt.y })));
         if (!ring) return;
-        const baseY = sampleElevM(p.x, p.y);
         const isSel = selectedParcel?.id === p.id;
         const fillCss = getParcelColor(p);
         const parsed = parseCssColorToThree(fillCss, stylePreset.areaBg);
 
         if (isSel || (!clayMode && parsed.opacity > 0.02)) {
-          const pGeom = buildExtrudedPrismGeometry(
-            ring,
-            baseY + 0.03,
-            baseY + (isSel ? 0.35 : 0.12)
-          );
+          const pGeom = drape(ring, isSel ? 0.35 : 0.12);
           const pMesh = new THREE.Mesh(
             pGeom,
             new THREE.MeshStandardMaterial({
@@ -692,6 +778,10 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
               transparent: true,
               opacity: isSel ? 0.55 : Math.min(0.75, parsed.opacity + 0.15),
               roughness: 0.85,
+              side: THREE.DoubleSide,
+              polygonOffset: true,
+              polygonOffsetFactor: -2,
+              polygonOffsetUnits: -2,
             })
           );
           pMesh.receiveShadow = true;
@@ -702,10 +792,10 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
           const next = (i + 1) % ring.length;
           parcelBorderCoords.push(
             ring[i][0],
-            baseY + 0.14,
+            terrainHeightAt(ring[i][0], ring[i][1]) + 0.18,
             ring[i][1],
             ring[next][0],
-            baseY + 0.14,
+            terrainHeightAt(ring[next][0], ring[next][1]) + 0.18,
             ring[next][1]
           );
         }
@@ -769,13 +859,16 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       const roadMat = new THREE.MeshStandardMaterial({
         color: clayMode ? '#d4d4d0' : stylePreset.roadFill,
         roughness: 0.9,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       gis.roadPolygons.forEach((rp) => {
         if (!rp.points || rp.points.length < 3) return;
         const ring = clipToXZ(rp.points.map((pt) => ({ x: rp.x + pt.x, y: rp.y + pt.y })));
         if (!ring) return;
-        const baseY = sampleElevM(rp.x, rp.y);
-        const rGeom = buildExtrudedPrismGeometry(ring, baseY + 0.05, baseY + 0.24);
+        const rGeom = drape(ring, 0.2);
         const rMesh = new THREE.Mesh(rGeom, roadMat);
         rMesh.receiveShadow = true;
         group.add(rMesh);
@@ -792,8 +885,8 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
           if (!isInsideAreaBoundary(p0.x, p0.y, areaShape, 328) || !isInsideAreaBoundary(p1.x, p1.y, areaShape, 328)) continue;
           const [x0, z0] = toXZ(p0.x, p0.y);
           const [x1, z1] = toXZ(p1.x, p1.y);
-          const y0 = sampleElevM(p0.x, p0.y) + 0.28;
-          const y1 = sampleElevM(p1.x, p1.y) + 0.28;
+          const y0 = terrainHeightAt(x0, z0) + 0.3;
+          const y1 = terrainHeightAt(x1, z1) + 0.3;
           rcCoords.push(x0, y0, z0, x1, y1, z1);
         }
       });
@@ -824,8 +917,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         if (!g.points || g.points.length < 3) return;
         const ring = clipToXZ(g.points.map((pt) => ({ x: g.x + pt.x, y: g.y + pt.y })));
         if (!ring) return;
-        const baseY = sampleElevM(g.x, g.y);
-        const gGeom = buildExtrudedPrismGeometry(ring, baseY + 0.06, baseY + 0.26);
+        const gGeom = drape(ring, 0.24);
         const gMesh = new THREE.Mesh(
           gGeom,
           new THREE.MeshStandardMaterial({
@@ -838,6 +930,10 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
                 ? '#d9e2d5'
                 : stylePreset.greenFill,
             roughness: g.kind === 'water' ? 0.35 : 0.85,
+            side: THREE.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -2.5,
+            polygonOffsetUnits: -2.5,
           })
         );
         gMesh.receiveShadow = true;
@@ -899,7 +995,6 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       const edgeMatInfringed = new THREE.LineBasicMaterial({ color: '#ea580c' });
 
       gis.buildings.forEach((b) => {
-        const baseY = sampleElevM(b.x, b.y);
         const hM = Math.max(3.2, b.heightMeters || b.floors * 3.3);
         const pts =
           b.points && b.points.length >= 3
@@ -912,6 +1007,12 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
               ];
         const ring = clipToXZ(pts.map((pt) => ({ x: b.x + pt.x, y: b.y + pt.y })));
         if (!ring) return;
+        // 경사지: 바닥은 외곽선 아래 가장 낮은 땅에 맞춰 떠 보이지 않게 하고,
+        // 높이는 건물 중심의 땅에서부터 잰다
+        const [bcx, bcz] = toXZ(b.x, b.y);
+        const groundMin = Math.min(...ring.map(([x, z]) => terrainHeightAt(x, z)));
+        const baseY = groundMin - 0.1;
+        const topY = Math.max(groundMin + 3, terrainHeightAt(bcx, bcz) + hM);
 
         const isSel = selectedBuilding?.id === b.id;
         const impact =
@@ -946,7 +1047,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
             group.add(slabMesh);
           }
         } else {
-          const bGeom = buildExtrudedPrismGeometry(ring, baseY, baseY + hM);
+          const bGeom = buildExtrudedPrismGeometry(ring, baseY, topY);
           const bMesh = new THREE.Mesh(bGeom, bMat);
           bMesh.castShadow = true;
           bMesh.receiveShadow = true;
