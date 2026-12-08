@@ -130,6 +130,67 @@ function isInsideAreaBoundary(
   return ax <= limitPx && ay <= limitPx && ax + ay <= limitPx * 1.42;
 }
 
+/** 분석 영역(원·사각·팔각) 외곽선 — 볼록 다각형, 반시계 방향 */
+function areaClipPolygon(
+  areaShape: 'circle' | 'rect' | 'polygon',
+  L: number
+): { x: number; y: number }[] {
+  if (areaShape === 'rect') {
+    return [{ x: -L, y: -L }, { x: L, y: -L }, { x: L, y: L }, { x: -L, y: L }];
+  }
+  if (areaShape === 'polygon') {
+    const k = 0.42 * L;
+    return [
+      { x: k, y: -L }, { x: L, y: -k }, { x: L, y: k }, { x: k, y: L },
+      { x: -k, y: L }, { x: -L, y: k }, { x: -L, y: -k }, { x: -k, y: -L },
+    ];
+  }
+  const n = 96;
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    return { x: Math.cos(a) * L, y: Math.sin(a) * L };
+  });
+}
+
+/** 다각형을 분석 영역 안쪽만 남기고 자른다 (Sutherland–Hodgman). 원판 밖으로 튀어나가지 않게 */
+function clipRingToArea(
+  ring: { x: number; y: number }[],
+  clip: { x: number; y: number }[]
+): { x: number; y: number }[] {
+  // 클립 다각형 감김 방향에 맞춰 안쪽 판정
+  let sgn = 0;
+  for (let i = 0; i < clip.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    sgn += a.x * b.y - b.x * a.y;
+  }
+  const dir = sgn >= 0 ? 1 : -1;
+  let out = ring;
+  for (let i = 0; i < clip.length && out.length > 0; i++) {
+    const a = clip[i], b = clip[(i + 1) % clip.length];
+    const inside = (p: { x: number; y: number }) => dir * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) >= 0;
+    const cross = (p: { x: number; y: number }, q: { x: number; y: number }) => {
+      const dx1 = q.x - p.x, dy1 = q.y - p.y, dx2 = b.x - a.x, dy2 = b.y - a.y;
+      const den = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(den) < 1e-9) return q;
+      const t = ((a.x - p.x) * dy2 - (a.y - p.y) * dx2) / den;
+      return { x: p.x + t * dx1, y: p.y + t * dy1 };
+    };
+    const input = out;
+    out = [];
+    for (let j = 0; j < input.length; j++) {
+      const cur = input[j], prev = input[(j + input.length - 1) % input.length];
+      const ci = inside(cur), pi = inside(prev);
+      if (ci) {
+        if (!pi) out.push(cross(prev, cur));
+        out.push(cur);
+      } else if (pi) {
+        out.push(cross(prev, cur));
+      }
+    }
+  }
+  return out;
+}
+
 function buildExtrudedPrismGeometry(
   ringXZ: [number, number][],
   yBottom: number,
@@ -488,6 +549,13 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       +(yPx / pxPerM).toFixed(2),
     ];
 
+    // 원판(분석 영역) 밖으로 나가는 부분은 잘라낸다
+    const areaClip = areaClipPolygon(areaShape, 328);
+    const clipToXZ = (pts: { x: number; y: number }[]): [number, number][] | null => {
+      const c = clipRingToArea(pts, areaClip);
+      return c.length >= 3 ? c.map((q) => toXZ(q.x, q.y)) : null;
+    };
+
     // 3-A. Shaped Base Plinth (`Circle` | `Rectangle` | `Polygon` Octagon)
     const isDarkStyle =
       !clayMode &&
@@ -597,9 +665,9 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       const parcelBorderCoords: number[] = [];
       gis.parcels.forEach((p) => {
         if (!p.points || p.points.length < 3) return;
-        if (!isInsideAreaBoundary(p.x, p.y, areaShape, 330)) return;
+        const ring = clipToXZ(p.points.map((pt) => ({ x: p.x + pt.x, y: p.y + pt.y })));
+        if (!ring) return;
         const baseY = sampleElevM(p.x, p.y);
-        const ring = p.points.map((pt) => toXZ(p.x + pt.x, p.y + pt.y));
         const isSel = selectedParcel?.id === p.id;
         const fillCss = getParcelColor(p);
         const parsed = parseCssColorToThree(fillCss, stylePreset.areaBg);
@@ -662,7 +730,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         const lineCoords: number[] = [];
         contours.forEach((cl) => {
           cl.segments.forEach(([a, b]) => {
-            if (!isInsideAreaBoundary(a.x, a.y, areaShape, 328)) return;
+            if (!isInsideAreaBoundary(a.x, a.y, areaShape, 328) || !isInsideAreaBoundary(b.x, b.y, areaShape, 328)) return;
             const [ax, az] = toXZ(a.x, a.y);
             const [bx, bz] = toXZ(b.x, b.y);
             const y = cl.relElevMeters + 0.16;
@@ -697,9 +765,9 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       });
       gis.roadPolygons.forEach((rp) => {
         if (!rp.points || rp.points.length < 3) return;
-        if (!isInsideAreaBoundary(rp.x, rp.y, areaShape, 330)) return;
+        const ring = clipToXZ(rp.points.map((pt) => ({ x: rp.x + pt.x, y: rp.y + pt.y })));
+        if (!ring) return;
         const baseY = sampleElevM(rp.x, rp.y);
-        const ring = rp.points.map((pt) => toXZ(rp.x + pt.x, rp.y + pt.y));
         const rGeom = buildExtrudedPrismGeometry(ring, baseY + 0.05, baseY + 0.24);
         const rMesh = new THREE.Mesh(rGeom, roadMat);
         rMesh.receiveShadow = true;
@@ -714,7 +782,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         for (let i = 0; i < r.points.length - 1; i++) {
           const p0 = r.points[i];
           const p1 = r.points[i + 1];
-          if (!isInsideAreaBoundary(p0.x, p0.y, areaShape, 330)) continue;
+          if (!isInsideAreaBoundary(p0.x, p0.y, areaShape, 328) || !isInsideAreaBoundary(p1.x, p1.y, areaShape, 328)) continue;
           const [x0, z0] = toXZ(p0.x, p0.y);
           const [x1, z1] = toXZ(p1.x, p1.y);
           const y0 = sampleElevM(p0.x, p0.y) + 0.28;
@@ -747,9 +815,9 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
         if (g.kind === 'water' && !layerVis.water) return;
         if (g.kind !== 'water' && !layerVis.greens) return;
         if (!g.points || g.points.length < 3) return;
-        if (!isInsideAreaBoundary(g.x, g.y, areaShape, 330)) return;
+        const ring = clipToXZ(g.points.map((pt) => ({ x: g.x + pt.x, y: g.y + pt.y })));
+        if (!ring) return;
         const baseY = sampleElevM(g.x, g.y);
-        const ring = g.points.map((pt) => toXZ(g.x + pt.x, g.y + pt.y));
         const gGeom = buildExtrudedPrismGeometry(ring, baseY + 0.06, baseY + 0.26);
         const gMesh = new THREE.Mesh(
           gGeom,
@@ -795,7 +863,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
 
     if (activeEnvId === 'env_view' && viewshedPoints.length >= 3) {
       const siteBase = sampleElevM(activeSiteOffset.x, activeSiteOffset.y);
-      const vRing = viewshedPoints.map((pt) => toXZ(pt.x, pt.y));
+      const vRing = clipToXZ(viewshedPoints) || viewshedPoints.map((pt) => toXZ(pt.x, pt.y));
       const vGeom = buildExtrudedPrismGeometry(
         vRing,
         siteBase + 0.5,
@@ -824,7 +892,6 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
       const edgeMatInfringed = new THREE.LineBasicMaterial({ color: '#ea580c' });
 
       gis.buildings.forEach((b) => {
-        if (!isInsideAreaBoundary(b.x, b.y, areaShape, 330)) return;
         const baseY = sampleElevM(b.x, b.y);
         const hM = Math.max(3.2, b.heightMeters || b.floors * 3.3);
         const pts =
@@ -836,7 +903,8 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
                 { x: b.w / 2, y: b.h / 2 },
                 { x: -b.w / 2, y: b.h / 2 },
               ];
-        const ring = pts.map((pt) => toXZ(b.x + pt.x, b.y + pt.y));
+        const ring = clipToXZ(pts.map((pt) => ({ x: b.x + pt.x, y: b.y + pt.y })));
+        if (!ring) return;
 
         const isSel = selectedBuilding?.id === b.id;
         const impact =
@@ -1273,7 +1341,8 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
     ctrl.target.set(cx, 8, cz);
     if (preset === 'overview') {
       // 분석 원판 전체를 비스듬히 — 모형 사진 같은 전경
-      const R = Math.max(150, radiusMeters * 1.05);
+      // 실제 원판 반지름(330px ÷ px/m)에 맞춰 — 반경 숫자로 잡으면 작은 범위에서 모형이 너무 작게 보임
+      const R = Math.max(40, (330 / Math.max(0.8, gis.pxPerMeter || 1.8)) * 1.05);
       const vHalf = ((cam.fov / 2) * Math.PI) / 180;
       const hHalf = Math.atan(Math.tan(vHalf) * cam.aspect);
       const dist = (R * 1.12) / Math.tan(Math.min(vHalf, hHalf));
