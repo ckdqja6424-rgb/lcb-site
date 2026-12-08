@@ -713,6 +713,96 @@ function vworldDomain(): string {
   return typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
 }
 
+/**
+ * 같은 건물이 여러 자료(건축물대장·VWorld 건물·OSM)에 겹쳐 들어온 것을 하나로 합친다.
+ * 작은 쪽 바닥의 80% 이상이 큰 쪽 안에 들어가면 같은 건물로 보고,
+ * 대장 정보(PNU·준공연도·층수·이름)가 더 많은 쪽을 남긴다. 빈 칸은 다른 쪽에서 채운다.
+ */
+export function dedupeOverlappingBuildings(list: RealGisBuilding[]): RealGisBuilding[] {
+  const ringOf = (b: RealGisBuilding): GisPoint[] =>
+    b.points && b.points.length >= 3
+      ? b.points.map((p) => ({ x: b.x + p.x, y: b.y + p.y }))
+      : (() => {
+          const a = ((b.angle || 0) * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+          return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+            const x = (u * b.w) / 2, y = (v * b.h) / 2;
+            return { x: b.x + x * c - y * sn, y: b.y + x * sn + y * c };
+          });
+        })();
+  const items = list.map((b, idx) => {
+    const ring = ringOf(b);
+    const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+    let area = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const q = ring[(i + 1) % ring.length];
+      area += ring[i].x * q.y - q.x * ring[i].y;
+    }
+    return { b, idx, ring, area: Math.abs(area) / 2, minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  });
+  const score = (b: RealGisBuilding) =>
+    (b.pnu ? 3 : 0) + (b.year > 0 ? 1 : 0) + (!b.floorsEstimated && b.floors > 0 ? 1 : 0) + (b.name ? 1 : 0) + (!b.heightEstimated && b.heightMeters > 0 ? 1 : 0) + (b.totalFloorAreaSqm > 0 ? 1 : 0);
+  // 작은 쪽 안에 고르게 찍은 점들 중 큰 쪽 안에 드는 비율
+  const coverage = (small: typeof items[number], big: typeof items[number]) => {
+    const n = 6;
+    let tot = 0, hit = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const pt = { x: small.minX + ((i + 0.5) / n) * (small.maxX - small.minX), y: small.minY + ((j + 0.5) / n) * (small.maxY - small.minY) };
+        if (!isPointInPolygon(pt, small.ring)) continue;
+        tot++;
+        if (isPointInPolygon(pt, big.ring)) hit++;
+      }
+    }
+    return tot ? hit / tot : 0;
+  };
+  const removed = new Set<number>();
+  const merged = new Map<number, RealGisBuilding>();
+  for (let i = 0; i < items.length; i++) {
+    if (removed.has(i)) continue;
+    for (let j = i + 1; j < items.length; j++) {
+      if (removed.has(j) || removed.has(i)) continue;
+      const A = items[i], B = items[j];
+      if (A.maxX < B.minX || B.maxX < A.minX || A.maxY < B.minY || B.maxY < A.minY) continue;
+      const [small, big] = A.area <= B.area ? [A, B] : [B, A];
+      // 크기가 3배 넘게 다르면 다른 건물(큰 단지 안의 작은 동 등)일 수 있어 건드리지 않는다
+      if (big.area > small.area * 3) continue;
+      if (coverage(small, big) < 0.8) continue;
+      const ka = merged.get(A.idx) || A.b, kb = merged.get(B.idx) || B.b;
+      const keepA = score(ka) >= score(kb);
+      const keep = keepA ? ka : kb, drop = keepA ? kb : ka;
+      const fill: RealGisBuilding = {
+        ...keep,
+        name: keep.name || drop.name,
+        year: keep.year || drop.year,
+        pnu: keep.pnu || drop.pnu,
+        totalFloorAreaSqm: keep.totalFloorAreaSqm || drop.totalFloorAreaSqm,
+      };
+      const keepIdx = keepA ? i : j, dropIdx = keepA ? j : i;
+      merged.set(items[keepIdx].idx, fill);
+      removed.add(dropIdx);
+    }
+  }
+  // 대장 번호(PNU) 없는 큰 외곽선이 다른 건물 2동 이상을 통째로 덮으면 블록 단위 뭉친 도형 → 뺀다
+  for (let i = 0; i < items.length; i++) {
+    if (removed.has(i)) continue;
+    const X = items[i];
+    if ((merged.get(X.idx) || X.b).pnu) continue;
+    let inside = 0, insideArea = 0;
+    for (let j = 0; j < items.length; j++) {
+      if (j === i || removed.has(j)) continue;
+      const Y = items[j];
+      if (Y.area >= X.area) continue;
+      if (Y.maxX < X.minX || X.maxX < Y.minX || Y.maxY < X.minY || X.maxY < Y.minY) continue;
+      if (coverage(Y, X) >= 0.8) {
+        inside++;
+        insideArea += Y.area;
+      }
+    }
+    if (inside >= 2 && insideArea >= X.area * 0.15) removed.add(i);
+  }
+  return items.filter((_, k) => !removed.has(k)).map((it) => merged.get(it.idx) || it.b);
+}
+
 export function isPointInPolygon(pt: GisPoint, ring: GisPoint[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -2817,7 +2907,7 @@ export async function fetchRealSiteGisData(
         targetTopographyHeight: cand?.topographyHeight,
         targetTopographyForm: cand?.topographyForm,
         targetRoadSide: cand?.roadSide,
-        buildings,
+        buildings: dedupeOverlappingBuildings(buildings),
         roads,
         roadPolygons,
         parcels,
