@@ -8,9 +8,38 @@
 
 let jsonpCounter = 0;
 
+/**
+ * VWorld는 한꺼번에 요청이 몰리면 429(요청 과다)·502로 일부를 거절한다.
+ * 동시에 나가는 요청 수를 묶어 두면 거절이 크게 줄어든다.
+ */
+const VWORLD_MAX_CONCURRENT = 4;
+let vworldInFlight = 0;
+const vworldQueue: (() => void)[] = [];
+export async function withVWorldSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (vworldInFlight >= VWORLD_MAX_CONCURRENT) {
+    await new Promise<void>((res) => vworldQueue.push(res));
+  }
+  vworldInFlight++;
+  try {
+    return await fn();
+  } finally {
+    vworldInFlight--;
+    const next = vworldQueue.shift();
+    if (next) next();
+  }
+}
+
 export function fetchVWorldJsonp(
   fullVworldUrl: string,
   timeoutMs = 7500,
+  customCallbackParam?: string
+): Promise<any> {
+  return withVWorldSlot(() => fetchVWorldJsonpRaw(fullVworldUrl, timeoutMs, customCallbackParam));
+}
+
+function fetchVWorldJsonpRaw(
+  fullVworldUrl: string,
+  timeoutMs: number,
   customCallbackParam?: string
 ): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -121,13 +150,13 @@ export async function fetchVWorldJson(
   // 2. Same-origin proxy: Vite dev/preview proxy, vercel.json rewrites, netlify.toml redirects.
   //    (공개 CORS 프록시는 API 키가 제3자 서버를 거치므로 사용하지 않음)
   try {
-    const resp = await fetch(`/vworld-api${cleanRel}`);
-    if (resp.ok) {
+    const parsed = await withVWorldSlot(async () => {
+      const resp = await fetch(`/vworld-api${cleanRel}`);
+      if (!resp.ok) return null;
       const trimmed = (await resp.text()).trim();
-      if (trimmed.startsWith('{')) {
-        return JSON.parse(trimmed);
-      }
-    }
+      return trimmed.startsWith('{') ? JSON.parse(trimmed) : null;
+    });
+    if (parsed) return parsed;
   } catch {
     // fall through
   }

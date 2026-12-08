@@ -349,6 +349,13 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
+        // 항공사진은 도판 캔버스(1120×768) 범위 — 지형판은 가운데 660×660px만 덮으므로 그 부분만 씀
+        const iw = (tex.image as HTMLImageElement | undefined)?.width || 1120;
+        const ih = (tex.image as HTMLImageElement | undefined)?.height || 768;
+        if (Math.abs(iw / ih - 1120 / 768) < 0.02) {
+          tex.repeat.set(660 / 1120, 660 / 768);
+          tex.offset.set(230 / 1120, 54 / 768);
+        }
         tex.needsUpdate = true;
         setUnderlayTexture((prev) => {
           prev?.dispose();

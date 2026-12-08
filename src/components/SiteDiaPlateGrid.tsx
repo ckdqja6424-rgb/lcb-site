@@ -14,6 +14,8 @@ import {
 import { walkshedLegendLabels } from '../utils/walkIsochrone';
 import {
   fetchRealSiteGisData,
+  reloadRealSiteGisData,
+  type GisLoadIssue,
   getCachedOrFallbackGisData,
   subscribeCustomTargetParcels,
 } from '../utils/realGisFetcher';
@@ -367,19 +369,34 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
   }, []);
 
   // Fetch real-world GIS buildings, roads, parks, and parcel for (lat, lng, radiusMeters)
+  // 일부만 받았으면 한 번은 조용히 다시 받고, 그래도 모자라면 화면에 알린다
+  const [loadIssues, setLoadIssues] = useState<GisLoadIssue[]>([]);
+  const [reloadTick, setReloadTick] = useState(0);
   useEffect(() => {
     let active = true;
     setIsLoadingRealGis(true);
-    fetchRealSiteGisData(lat, lng, radiusMeters).then(() => {
-      if (active) {
-        setGisVersion((v) => v + 1);
-        setIsLoadingRealGis(false);
+    setLoadIssues([]);
+    const run = async () => {
+      let ds = reloadTick > 0
+        ? await reloadRealSiteGisData(lat, lng, radiusMeters)
+        : await fetchRealSiteGisData(lat, lng, radiusMeters);
+      if (!active) return;
+      if (ds.loadIssues && ds.loadIssues.length > 0 && reloadTick === 0) {
+        setGisVersion((v) => v + 1); // 받은 만큼 먼저 그리고
+        await new Promise((r) => setTimeout(r, 2500));
+        if (!active) return;
+        ds = await reloadRealSiteGisData(lat, lng, radiusMeters);
+        if (!active) return;
       }
-    });
+      setLoadIssues(ds.loadIssues || []);
+      setGisVersion((v) => v + 1);
+      setIsLoadingRealGis(false);
+    };
+    run();
     return () => {
       active = false;
     };
-  }, [lat, lng, radiusMeters]);
+  }, [lat, lng, radiusMeters, reloadTick]);
 
   const metrics = useMemo(
     () => computeSiteAnalysisMetrics(address, lat, lng, radiusMeters),
@@ -1017,6 +1034,18 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
             />
           </div>
         </div>
+
+        {!isLoadingRealGis && loadIssues.length > 0 && (
+          <div className="bg-rose-50 border border-rose-400 px-4 py-3 text-sm text-rose-900 flex flex-wrap items-center gap-x-3 gap-y-1" role="alert">
+            <span className="font-bold">⚠ 자료 일부를 받지 못했어요</span>
+            <span className="text-rose-800">
+              {loadIssues.map((i) => `${i.layer} ${i.failed}/${i.total}구역`).join(' · ')} — 지도 서버가 바빠서 요청을 거절했어요. 이대로 받은 도판은 건물·필지가 빠져 있을 수 있어요.
+            </span>
+            <button onClick={() => setReloadTick((t) => t + 1)} className="ml-auto px-3 py-1 bg-rose-600 text-white font-bold hover:bg-rose-700">
+              다시 불러오기
+            </button>
+          </div>
+        )}
 
         {isLoadingRealGis && (
           <div className="bg-amber-50 border border-amber-400 px-4 py-3 text-sm text-amber-900 flex items-center gap-2" role="status">

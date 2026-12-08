@@ -905,7 +905,8 @@ export const App: React.FC = () => {
       perPlateCanvasStateRef.current = {};
 
       setSiteCoords({ lat: payload.lat, lng: payload.lng });
-      setSiteUnderlayDataUrl(payload.dataUrl);
+      // 지도 창 캡처는 범위가 반경과 달라 도판과 어긋난다 → 비워 두고 반경에 맞춘 항공사진을 새로 붙인다
+      setSiteUnderlayDataUrl(undefined);
       setShowUnderlayMap(true);
       setBgSettings((prev) => ({
         ...prev,

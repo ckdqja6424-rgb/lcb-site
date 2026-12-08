@@ -1,3 +1,4 @@
+import { computeDefaultCanvasBbox } from './realGisFetcher';
 /**
  * 좌표(lat, lng)와 반경(radiusMeters)에 정확히 정렬된 정사각형(768x768) 항공위성 밑그림 자동 합성기
  * - `01 대지 지정` 모달을 열지 않아도 `02 도판 배경지도`, `03 벡터 편집 밑그림(흑백·반전·투명도)`, `04 2D/3D 항공사진`이 첫 클릭부터 즉시 작동하도록 보장!
@@ -55,7 +56,9 @@ export function stitchSatelliteUnderlayDataUrl(
 ): Promise<string | null> {
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const key = `${lat.toFixed(5)}_${lng.toFixed(5)}_${radiusMeters}`;
+  // 도판과 똑같은 범위(1120×768 캔버스 bbox)로 붙여야 건물·필지와 어긋나지 않는다
+  const bbox = computeDefaultCanvasBbox(lat, lng, radiusMeters);
+  const key = `${bbox.map((v) => v.toFixed(6)).join('_')}`;
   const hit = underlayCache.get(key);
   if (hit) return hit;
 
@@ -67,25 +70,20 @@ export function stitchSatelliteUnderlayDataUrl(
       ).trim();
 
       const z = radiusMeters <= 250 ? 17 : radiusMeters <= 500 ? 16 : 15;
-      const mPerLat = 111132.92;
-      const mPerLng = 111412.84 * Math.cos((lat * Math.PI) / 180);
-
-      // Span matches R * 2 (radiusMeters in each cardinal direction)
-      const dLat = radiusMeters / mPerLat;
-      const dLng = radiusMeters / mPerLng;
-
-      const nw = lngLatToTileFloat(lng - dLng, lat + dLat, z);
-      const se = lngLatToTileFloat(lng + dLng, lat - dLat, z);
+      const [westLng, southLat, eastLng, northLat] = bbox;
+      const nw = lngLatToTileFloat(westLng, northLat, z);
+      const se = lngLatToTileFloat(eastLng, southLat, z);
 
       const minTx = Math.floor(nw.tx);
       const maxTx = Math.floor(se.tx);
       const minTy = Math.floor(nw.ty);
       const maxTy = Math.floor(se.ty);
 
-      const outSize = 768;
+      const outW = 1120;
+      const outH = 768;
       const canvas = document.createElement('canvas');
-      canvas.width = outSize;
-      canvas.height = outSize;
+      canvas.width = outW;
+      canvas.height = outH;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
 
@@ -111,10 +109,10 @@ export function stitchSatelliteUnderlayDataUrl(
           tasks.push(
             loadTileWithFallback(urls).then((img) => {
               if (!img) return;
-              const dx = ((tx - nw.tx) / spanTx) * outSize;
-              const dy = ((ty - nw.ty) / spanTy) * outSize;
-              const dw = (1 / spanTx) * outSize + 0.8;
-              const dh = (1 / spanTy) * outSize + 0.8;
+              const dx = ((tx - nw.tx) / spanTx) * outW;
+              const dy = ((ty - nw.ty) / spanTy) * outH;
+              const dw = (1 / spanTx) * outW + 0.8;
+              const dh = (1 / spanTy) * outH + 0.8;
               ctx.drawImage(img, dx, dy, dw, dh);
               drewCount++;
             })

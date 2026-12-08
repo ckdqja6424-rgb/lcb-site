@@ -233,6 +233,8 @@ export interface RealSiteGisDataset {
   primaryRoadName?: string;
   nearestTransitName?: string;
   nearestTransitDistM?: number;
+  /** 받지 못한 자료 구역 — 비어 있으면 모두 받음 */
+  loadIssues?: GisLoadIssue[];
 }
 
 const USE_NAMES = [
@@ -584,20 +586,8 @@ export function computeDefaultCanvasBbox(
   lng: number,
   radiusMeters = 250
 ): [number, number, number, number] {
-  const saved = activeBboxByCoord.get(coordKey(lat, lng));
-  if (saved) {
-    if (radiusMeters === 250) {
-      return saved;
-    }
-    // Scale the captured viewport proportionally when switching to R=500m or R=1000m
-    const scale = radiusMeters / 250;
-    const midLng = (saved[0] + saved[2]) / 2;
-    const midLat = (saved[1] + saved[3]) / 2;
-    const halfLng = ((saved[2] - saved[0]) / 2) * scale;
-    const halfLat = ((saved[3] - saved[1]) / 2) * scale;
-    return [midLng - halfLng, midLat - halfLat, midLng + halfLng, midLat + halfLat];
-  }
-
+  // 예전엔 대지 지정 창의 지도 확대 정도를 그대로 썼다 → "반경 250m"인데 실제로는 94~260m로 들쭉날쭉.
+  // 이제 항상 대지 좌표를 가운데 두고 고른 반경만큼만 잡는다.
   const halfHeightMeters = radiusMeters * 1.18;
   const halfWidthMeters = halfHeightMeters * (CANVAS_W / CANVAS_H);
 
@@ -1309,42 +1299,63 @@ function deduplicateGeoJsonFeatures(features: any[]): any[] {
   return unique;
 }
 
+/** 자료를 일부만 받았는지 기록 — 층별로 실패한 구역 수 / 전체 구역 수 */
+export interface GisLoadIssue {
+  layer: string;
+  failed: number;
+  total: number;
+}
+type LoadReport = Map<string, { failed: number; total: number }>;
+function noteSector(report: LoadReport | undefined, layer: string, ok: boolean) {
+  if (!report) return;
+  const r = report.get(layer) || { failed: 0, total: 0 };
+  r.total++;
+  if (!ok) r.failed++;
+  report.set(layer, r);
+}
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+/** 실패하면 잠깐 쉬었다 다시 — 0.6초, 1.5초 (+흔들림) */
+const backoffMs = (attempt: number) => (attempt === 0 ? 600 : 1500) + Math.random() * 400;
+
 /**
- * Fetch a single VWorld Data API / WFS bbox sector
+ * Fetch a single VWorld Data API / WFS bbox sector.
+ * ok=false 는 "받지 못함"(오류·거절), ok=true + 빈 배열은 "정말로 없음".
  */
 async function fetchVWorldFeaturesInSingleBbox(
   typeNameLower: string,
   bbox: [number, number, number, number],
   apiKey: string
-): Promise<any[]> {
+): Promise<{ features: any[]; ok: boolean }> {
   const [westLng, southLat, eastLng, northLat] = bbox;
   const dataRel = `/req/data?service=data&request=GetFeature&data=${typeNameLower.toUpperCase()}&key=${apiKey}&domain=${encodeURIComponent(vworldDomain())}&geomFilter=BOX(${westLng},${southLat},${eastLng},${northLat})&crs=EPSG:4326&format=json&size=1000`;
-
-  try {
-    const json = await fetchVWorldJson(dataRel);
-    const features =
-      json?.response?.result?.featureCollection?.features || [];
-    if (Array.isArray(features) && features.length > 0) {
-      return features;
-    }
-  } catch {
-    // Fallback
-  }
-
   const [minX, minY] = fromLonLat([westLng, southLat]);
   const [maxX, maxY] = fromLonLat([eastLng, northLat]);
   const wfsRel = `/req/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=1.1.0&TYPENAME=${typeNameLower}&BBOX=${minX},${minY},${maxX},${maxY},EPSG:3857&SRSNAME=EPSG:3857&OUTPUT=application/json&MAXFEATURES=1000&KEY=${apiKey}`;
 
-  try {
-    const json = await fetchVWorldJson(wfsRel);
-    if (Array.isArray(json?.features) && json.features.length > 0) {
-      return json.features;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let emptyButValid = false;
+    try {
+      const json = await fetchVWorldJson(dataRel);
+      const status = String(json?.response?.status || '');
+      const features = json?.response?.result?.featureCollection?.features || [];
+      if (Array.isArray(features) && features.length > 0) return { features, ok: true };
+      if (status === 'NOT_FOUND') emptyButValid = true;
+    } catch {
+      // WFS로
     }
-  } catch {
-    // Ignore
+    try {
+      const json = await fetchVWorldJson(wfsRel);
+      if (Array.isArray(json?.features)) {
+        if (json.features.length > 0) return { features: json.features, ok: true };
+        emptyButValid = true;
+      }
+    } catch {
+      // 다시 시도
+    }
+    if (emptyButValid) return { features: [], ok: true };
+    if (attempt < 2) await sleep(backoffMs(attempt));
   }
-
-  return [];
+  return { features: [], ok: false };
 }
 
 /**
@@ -1354,7 +1365,9 @@ async function fetchVWorldFeaturesInSingleBbox(
 async function fetchVWorldFeaturesInBbox(
   typeNameLower: string,
   bbox: [number, number, number, number],
-  apiKey: string
+  apiKey: string,
+  report?: LoadReport,
+  layerLabel?: string
 ): Promise<any[]> {
   const isDenseLayer =
     typeNameLower === 'lt_c_spbd' || typeNameLower === 'lp_pa_cbnd_bubun';
@@ -1370,7 +1383,8 @@ async function fetchVWorldFeaturesInBbox(
       fetchVWorldFeaturesInSingleBbox(typeNameLower, sb, apiKey)
     )
   );
-  return deduplicateGeoJsonFeatures(results.flat());
+  results.forEach((r) => noteSector(report, layerLabel || typeNameLower, r.ok));
+  return deduplicateGeoJsonFeatures(results.flatMap((r) => r.features));
 }
 
 /**
@@ -1379,7 +1393,8 @@ async function fetchVWorldFeaturesInBbox(
  */
 async function fetchNsdiGisBuildingsWfs(
   bbox: [number, number, number, number],
-  apiKey: string
+  apiKey: string,
+  report?: LoadReport
 ): Promise<any[]> {
   const spanDeg = Math.max(
     Math.abs(bbox[2] - bbox[0]),
@@ -1396,14 +1411,19 @@ async function fetchNsdiGisBuildingsWfs(
       )},${westLng.toFixed(6)},${northLat.toFixed(6)},${eastLng.toFixed(
         6
       )},EPSG:4326&maxFeatures=1000&resultType=results&srsName=EPSG:4326`;
-      try {
-        const data = await fetchVWorldNedWfsJsonp(wfsPath, 8000);
-        if (Array.isArray(data?.features) && data.features.length > 0) {
-          return data.features;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const data = await fetchVWorldNedWfsJsonp(wfsPath, attempt === 0 ? 8000 : 10000);
+          if (Array.isArray(data?.features)) {
+            noteSector(report, '건물 속성(국토부)', true);
+            return data.features;
+          }
+        } catch {
+          // 다시 시도
         }
-      } catch {
-        // Ignore sector failure
+        if (attempt < 2) await sleep(backoffMs(attempt));
       }
+      noteSector(report, '건물 속성(국토부)', false);
       return [];
     })
   );
@@ -1417,7 +1437,8 @@ async function fetchNsdiGisBuildingsWfs(
  */
 async function fetchNsdiLandCharacteristicsWfs(
   bbox: [number, number, number, number],
-  apiKey: string
+  apiKey: string,
+  report?: LoadReport
 ): Promise<any[]> {
   const subBoxes = subdivideBboxGrid(bbox, 2);
   const sectorResults = await Promise.all(
@@ -1429,17 +1450,19 @@ async function fetchNsdiLandCharacteristicsWfs(
         6
       )},EPSG:4326&maxFeatures=1000&resultType=results&srsName=EPSG:4326`;
       // 토지대장 면적·공시지가의 출처라 한 번 더 시도 (가끔 응답이 끊김)
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const data = await fetchVWorldNedWfsJsonp(wfsPath, attempt === 0 ? 7500 : 9000);
-          if (Array.isArray(data?.features) && data.features.length > 0) {
-            return data.features;
+          const data = await fetchVWorldNedWfsJsonp(wfsPath, attempt === 0 ? 7500 : 9500);
+          if (Array.isArray(data?.features)) {
+            noteSector(report, '토지 특성·공시지가', true);
+            return data.features; // 빈 배열도 정상 응답(필지 없음)
           }
-          if (Array.isArray(data?.features)) return []; // 정상 응답인데 필지가 없음
         } catch {
           // 다음 시도
         }
+        if (attempt < 2) await sleep(backoffMs(attempt));
       }
+      noteSector(report, '토지 특성·공시지가', false);
       return [];
     })
   );
@@ -2012,10 +2035,8 @@ export async function fetchRealSiteGisData(
   vworldApiKey = ((import.meta.env.VITE_VWORLD_API_KEY as string | undefined) || '').trim(),
   explicitBbox?: [number, number, number, number]
 ): Promise<RealSiteGisDataset> {
-  if (explicitBbox) {
-    registerCapturedMapBbox(lat, lng, explicitBbox);
-  }
-  const bbox = explicitBbox || computeDefaultCanvasBbox(lat, lng, radiusMeters);
+  void explicitBbox; // 지도 화면 범위는 쓰지 않는다 — 반경이 흔들리지 않게
+  const bbox = computeDefaultCanvasBbox(lat, lng, radiusMeters);
   const cacheKey = `${lat.toFixed(4)}_${lng.toFixed(4)}_${bbox[0].toFixed(
     4
   )}_${bbox[2].toFixed(4)}`;
@@ -2027,6 +2048,7 @@ export async function fetchRealSiteGisData(
   if (existingReq) return existingReq;
 
   const promise = (async (): Promise<RealSiteGisDataset> => {
+    const loadReport: LoadReport = new Map();
     try {
       const metersPerDegLng =
         111412.84 * Math.cos((lat * Math.PI) / 180);
@@ -2049,13 +2071,13 @@ export async function fetchRealSiteGisData(
         elevationData,
         osmElements,
       ] = await Promise.all([
-        fetchVWorldFeaturesInBbox('lp_pa_cbnd_bubun', bbox, vworldApiKey),
-        fetchNsdiLandCharacteristicsWfs(bbox, vworldApiKey),
-        fetchVWorldFeaturesInBbox('lt_c_spbd', bbox, vworldApiKey),
-        fetchNsdiGisBuildingsWfs(bbox, vworldApiKey),
-        fetchVWorldFeaturesInBbox('lt_l_sprd', bbox, vworldApiKey),
+        fetchVWorldFeaturesInBbox('lp_pa_cbnd_bubun', bbox, vworldApiKey, loadReport, '지적(필지)'),
+        fetchNsdiLandCharacteristicsWfs(bbox, vworldApiKey, loadReport),
+        fetchVWorldFeaturesInBbox('lt_c_spbd', bbox, vworldApiKey, loadReport, '건물 외곽선'),
+        fetchNsdiGisBuildingsWfs(bbox, vworldApiKey, loadReport),
+        fetchVWorldFeaturesInBbox('lt_l_sprd', bbox, vworldApiKey, loadReport, '도로명 도로'),
         fetchNgiiRealRoadTiles(bbox),
-        fetchVWorldFeaturesInBbox('lt_c_uq111', bbox, vworldApiKey),
+        fetchVWorldFeaturesInBbox('lt_c_uq111', bbox, vworldApiKey, loadReport, '용도지역'),
         fetchVWorldTransitAndPoisInBbox(lat, lng, bbox, pxPerMeter, vworldApiKey),
         fetchNgiiElevationGrid(lat, lng, bbox, pxPerMeter),
         fetchOverpassElementsInBbox(bbox),
@@ -2916,6 +2938,9 @@ export async function fetchRealSiteGisData(
         targetTopographyForm: cand?.topographyForm,
         targetRoadSide: cand?.roadSide,
         buildings: dedupeOverlappingBuildings(buildings),
+        loadIssues: [...loadReport.entries()]
+          .filter(([, r]) => r.failed > 0)
+          .map(([layer, r]) => ({ layer, failed: r.failed, total: r.total })),
         roads,
         roadPolygons,
         parcels,
@@ -2944,13 +2969,26 @@ export async function fetchRealSiteGisData(
   return promise;
 }
 
+/** 일부만 받은 자료를 버리고 처음부터 다시 받는다 ("다시 불러오기") */
+export function reloadRealSiteGisData(
+  lat: number,
+  lng: number,
+  radiusMeters: 250 | 500 | 1000 = 250
+): Promise<RealSiteGisDataset> {
+  const bbox = computeDefaultCanvasBbox(lat, lng, radiusMeters);
+  const cacheKey = `${lat.toFixed(4)}_${lng.toFixed(4)}_${bbox[0].toFixed(4)}_${bbox[2].toFixed(4)}`;
+  gisCache.delete(cacheKey);
+  return fetchRealSiteGisData(lat, lng, radiusMeters);
+}
+
 export function getCachedOrFallbackGisData(
   lat: number,
   lng: number,
   radiusMeters: 250 | 500 | 1000 = 250,
   explicitBbox?: [number, number, number, number]
 ): RealSiteGisDataset {
-  const bbox = explicitBbox || computeDefaultCanvasBbox(lat, lng, radiusMeters);
+  void explicitBbox;
+  const bbox = computeDefaultCanvasBbox(lat, lng, radiusMeters);
   const cacheKey = `${lat.toFixed(4)}_${lng.toFixed(4)}_${bbox[0].toFixed(
     4
   )}_${bbox[2].toFixed(4)}`;
