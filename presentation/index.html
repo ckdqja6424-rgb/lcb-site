@@ -754,19 +754,25 @@
         const pts = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.d], [b.x, b.y + b.d]];
         const base = pts.map(([x, y]) => P(x, y, 0));
         const top = pts.map(([x, y]) => P(x, y, h));
-        // 옆면: 화면에서 아래를 향하는 변만
+        // 옆면: 화면 기준 바깥 법선이 아래(보는 쪽)를 향하는 벽만 — 회전해도 맞게
+        let area = 0;
+        for (let k = 0; k < 4; k++) { const a = base[k], bb = base[(k + 1) % 4]; area += a[0] * bb[1] - bb[0] * a[1]; }
+        const sgn = area > 0 ? 1 : -1;
         for (let k = 0; k < 4; k++) {
           const a = base[k], bb = base[(k + 1) % 4];
-          const cross = (bb[0] - a[0]);
-          const nx = (bb[1] - a[1]), ny = -(bb[0] - a[0]);
-          if (ny > 0 || (ny === 0 && nx > 0)) continue;
+          const dx = bb[0] - a[0], dy = bb[1] - a[1];
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = (sgn * dy) / len, ny = (-sgn * dx) / len;
+          if (ny <= 0) continue;
           g.beginPath();
           g.moveTo(a[0], a[1]); g.lineTo(bb[0], bb[1]);
           g.lineTo(top[(k + 1) % 4][0], top[(k + 1) % 4][1]); g.lineTo(top[k][0], top[k][1]);
           g.closePath();
-          const lit = 0.5 + 0.5 * Math.abs(Math.sin(Math.atan2(bb[1] - a[1], cross) + th));
-          g.fillStyle = b.site ? `rgb(${Math.round(150 + 60 * lit)},30,34)` : `rgb(${Math.round(70 + 70 * lit)},${Math.round(70 + 70 * lit)},${Math.round(72 + 70 * lit)})`;
+          const lit = Math.max(0, Math.min(1, 0.5 - 0.5 * nx));
+          const v = Math.round(78 + 92 * lit);
+          g.fillStyle = b.site ? `rgb(${Math.round(150 + 70 * lit)},${Math.round(24 + 18 * lit)},${Math.round(28 + 18 * lit)})` : `rgb(${v},${v},${v + 3})`;
           g.fill();
+          g.lineWidth = 1.2; g.strokeStyle = b.site ? 'rgba(80,0,0,0.35)' : 'rgba(17,17,17,0.35)'; g.stroke();
         }
         g.beginPath();
         top.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
