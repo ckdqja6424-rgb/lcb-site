@@ -217,6 +217,9 @@
     .wipe, .ask .typed::after { display: none !important; content: '' !important; }
     .ask .typed { position: static !important; } .ask .ghost { display: none !important; }
   }
+  a.golink { color: inherit; text-decoration: none; position: relative; z-index: 5; cursor: pointer; }
+  a.golink:hover { text-decoration: underline; text-decoration-color: #dc2626; text-underline-offset: 10px; }
+  a.golink .arrow { color: #dc2626; font-size: .6em; vertical-align: .35em; }
 </style>
 </head>
 <body>
@@ -509,9 +512,9 @@
   <div>
     <div class="bar"></div>
     <div class="kicker">직접 써 보세요</div>
-    <h1 style="font-size:116px">lcbsite.vercel.app</h1>
+    <h1 style="font-size:116px"><a class="golink" href="https://lcbsite.vercel.app" target="_blank" rel="noreferrer">lcbsite.vercel.app <span class="arrow">↗</span></a></h1>
     <div class="sub">주소 하나 → 도판 21종 · PDF 보고서 · 3D · 라이노 · 캐드</div>
-    <div class="sub" style="margin-top:18px;color:#bdbdbd;font-size:32px">코드: github.com/ckdqja6424-rgb/lcb-site</div>
+    <div class="sub" style="margin-top:18px;color:#bdbdbd;font-size:32px">코드: <a class="golink" href="https://github.com/ckdqja6424-rgb/lcb-site" target="_blank" rel="noreferrer">github.com/ckdqja6424-rgb/lcb-site</a></div>
   </div>
   <div class="meta">
     <div style="max-width:1200px;line-height:1.6">
@@ -666,7 +669,7 @@
     }
   });
   addEventListener('click', (e) => {
-    if (e.target.closest('.notes-panel')) return;
+    if (e.target.closest('.notes-panel, a')) return;
     const fwd = e.clientX > innerWidth / 2;
     show(fwd ? i + 1 : i - 1, fwd ? 1 : -1);
   });
