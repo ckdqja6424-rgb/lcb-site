@@ -53,22 +53,37 @@ function addPrismMeshToRhinoDoc(
   const n = pts.length;
   if (n < 3) return;
 
+  // 면마다 꼭짓점을 따로 둔다 — 공유하면 라이노가 모서리 법선을 평균내서
+  // 상자가 원통처럼 둥글게 음영 처리됨
   const mesh = new rhino.Mesh();
-  // Bottom ring: 0..n-1, Top ring: n..2n-1
+  const V = mesh.vertices();
+  const F = mesh.faces();
+  let vi = 0;
+  const addV = (x: number, y: number, z: number) => {
+    V.add(x, y, z);
+    return vi++;
+  };
+  // 외곽선 방향을 반시계로 맞춰 벽이 바깥을 보게
+  let area2 = 0;
   for (let i = 0; i < n; i++) {
-    mesh.vertices().add(pts[i][0], pts[i][1], zBaseM);
+    const j = (i + 1) % n;
+    area2 += pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1];
   }
+  if (area2 < 0) pts.reverse();
+  // 벽
   for (let i = 0; i < n; i++) {
-    mesh.vertices().add(pts[i][0], pts[i][1], zTopM);
+    const j = (i + 1) % n;
+    const a = addV(pts[i][0], pts[i][1], zBaseM);
+    const b = addV(pts[j][0], pts[j][1], zBaseM);
+    const c = addV(pts[j][0], pts[j][1], zTopM);
+    const d = addV(pts[i][0], pts[i][1], zTopM);
+    F.addQuadFace(a, b, c, d);
   }
-
-  // Side quad faces (`addQuadFace` in rhino3dm v8)
-  for (let i = 0; i < n; i++) {
-    const next = (i + 1) % n;
-    mesh.faces().addQuadFace(i, next, n + next, n + i);
-  }
-
   // 윗면·아랫면: 귀자르기 삼각분할 — 오목한 외곽선(ㄱ자 건물 등)도 바깥으로 면이 삐져나가지 않음
+  const topStart = vi;
+  pts.forEach(([x, y]) => addV(x, y, zTopM));
+  const botStart = vi;
+  pts.forEach(([x, y]) => addV(x, y, zBaseM));
   const tris = ShapeUtils.triangulateShape(pts.map(([x, y]) => new Vector2(x, y)), []);
   tris.forEach(([a, b, c]) => {
     const [ax, ay] = pts[a];
@@ -76,8 +91,8 @@ function addPrismMeshToRhinoDoc(
     const [qx, qy] = pts[c];
     const ccw = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax) >= 0;
     const [i1, i2] = ccw ? [b, c] : [c, b];
-    mesh.faces().addTriFace(n + a, n + i1, n + i2);
-    mesh.faces().addTriFace(a, i2, i1);
+    F.addTriFace(topStart + a, topStart + i1, topStart + i2);
+    F.addTriFace(botStart + a, botStart + i2, botStart + i1);
   });
 
   mesh.normals().computeNormals();
@@ -190,6 +205,17 @@ export async function generateNativeRhino3dmBinary(
   const rhino = await getRhino3dm();
   const doc = new rhino.File3dm();
   doc.settings().modelUnitSystem = rhino.UnitSystem.Meters;
+  // 렌더링 배경을 흰색으로 — 비워 두면 라이노 렌더 모드에서 자홍색 배경이 나옴
+  try {
+    const rs = doc.settings().renderSettings();
+    rs.backgroundColorTop = { r: 255, g: 255, b: 255, a: 255 };
+    rs.backgroundColorBottom = { r: 255, g: 255, b: 255, a: 255 };
+    rs.ambientLight = { r: 70, g: 70, b: 70, a: 255 };
+    // 하늘빛 조명 — 렌더 모드에서 그늘진 면도 부드럽게 보이게
+    if (rs.skylight) rs.skylight.enabled = true;
+  } catch (err) {
+    console.warn('[3dm] 렌더 설정 실패', err);
+  }
 
   const addLayer = (name: string, r: number, g: number, b: number): number => {
     const layer = new rhino.Layer();
