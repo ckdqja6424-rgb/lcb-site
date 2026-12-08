@@ -1,4 +1,4 @@
-import { GisPoint, RealSiteGisDataset } from './realGisFetcher';
+import { GisPoint, RealSiteGisDataset, clipPolygonToCircle } from './realGisFetcher';
 import { extractDemContourLines } from './archimapEngine';
 import { MassVolumePart } from './koreanBuildingCodeEngine';
 
@@ -34,7 +34,12 @@ function addPrismMeshToRhinoDoc(
   userStrings?: Record<string, string>
 ) {
   if (ringPtsMeters.length < 3) return;
-  const pts = [...ringPtsMeters];
+  // 연달아 같은 점(1cm 이내)은 하나로 — 넓이 0인 면이 생겨 라이노에서 잘못된 메시가 됨
+  const pts: [number, number][] = [];
+  ringPtsMeters.forEach((p) => {
+    const q = pts[pts.length - 1];
+    if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= 0.01) pts.push(p);
+  });
   if (
     pts.length > 3 &&
     Math.hypot(
@@ -134,6 +139,10 @@ export async function generateNativeRhino3dmBinary(
 
   const pxPerM = Math.max(0.8, gis.pxPerMeter || 1.8);
   const minElev = gis.elevation.minElevM;
+  // 원판(분석 범위) 반지름 — 이 밖으로 나가는 건물·도로·등고선은 잘라낸다
+  const DISC_PX = 328;
+  const clipRing = (pts: GisPoint[]): GisPoint[] =>
+    pts.every((p) => Math.hypot(p.x, p.y) <= DISC_PX) ? pts : clipPolygonToCircle(pts, DISC_PX, 96);
 
   const sampleElevM = (xPx: number, yPx: number): number => {
     if (
@@ -174,8 +183,14 @@ export async function generateNativeRhino3dmBinary(
     const tMesh = new rhino.Mesh();
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const xPx = -330 + (c / (cols - 1)) * 660;
-        const yPx = -330 + (r / (rows - 1)) * 660;
+        let xPx = -330 + (c / (cols - 1)) * 660;
+        let yPx = -330 + (r / (rows - 1)) * 660;
+        // 웹 3D와 같은 원판 모양 — 원 밖 꼭짓점은 원 둘레로 당김
+        const rr = Math.hypot(xPx, yPx);
+        if (rr > DISC_PX) {
+          xPx = (xPx / rr) * DISC_PX;
+          yPx = (yPx / rr) * DISC_PX;
+        }
         const [rx, ry] = toRhinoXY(xPx, yPx);
         const rz = sampleElevM(xPx, yPx);
         tMesh.vertices().add(rx, ry, rz);
@@ -206,6 +221,7 @@ export async function generateNativeRhino3dmBinary(
       cAttr.layerIndex = layerContours;
       cAttr.setUserString('elevation_m', String(cl.elevMeters));
       cl.segments.forEach(([a, b]) => {
+        if (Math.hypot(a.x, a.y) > DISC_PX || Math.hypot(b.x, b.y) > DISC_PX) return;
         const [ax, ay] = toRhinoXY(a.x, a.y);
         const [bx, by] = toRhinoXY(b.x, b.y);
         doc.objects().addLine(
@@ -231,7 +247,9 @@ export async function generateNativeRhino3dmBinary(
             { x: b.w / 2, y: b.h / 2 },
             { x: -b.w / 2, y: b.h / 2 },
           ];
-    const ringMeters = localPts.map((pt) => toRhinoXY(b.x + pt.x, b.y + pt.y));
+    const clipped = clipRing(localPts.map((pt) => ({ x: b.x + pt.x, y: b.y + pt.y })));
+    if (clipped.length < 3) return;
+    const ringMeters = clipped.map((pt) => toRhinoXY(pt.x, pt.y));
     addPrismMeshToRhinoDoc(rhino, doc, ringMeters, baseZ, baseZ + hM, layerBldgs, {
       building_name: b.name || '',
       use_name: b.useName || '',
@@ -242,19 +260,17 @@ export async function generateNativeRhino3dmBinary(
     });
 
     if (b.floors >= 2 || b.name) {
-      try {
+      if (Math.hypot(b.x, b.y) <= DISC_PX) {
         const [bx, by] = toRhinoXY(b.x, b.y);
-        const dot = new rhino.TextDot(
-          `${b.name ? b.name + ' ' : ''}${b.floors}F`,
-          [bx, by, baseZ + hM + 1.2]
-        );
         const dAttr = new rhino.ObjectAttributes();
         dAttr.layerIndex = layerLabels;
-        doc.objects().addTextDot(dot, dAttr);
+        try {
+          // rhino3dm: addTextDot(문자, [x,y,z], 속성) — 예전엔 TextDot 객체를 넘겨 모두 실패했었음
+          doc.objects().addTextDot(`${b.name ? b.name + ' ' : ''}${b.floors}F`, [bx, by, baseZ + hM + 1.2], dAttr);
+        } catch (err) {
+          console.warn('[3dm] TextDot 추가 실패', err);
+        }
         dAttr.delete?.();
-        dot.delete?.();
-      } catch {
-        // ignore if TextDot constructor signature differs
       }
     }
   });
@@ -309,7 +325,9 @@ export async function generateNativeRhino3dmBinary(
   gis.roadPolygons.forEach((rp) => {
     if (!rp.points || rp.points.length < 3) return;
     const rBase = sampleElevM(rp.x, rp.y);
-    const rMeters = rp.points.map((pt) => toRhinoXY(rp.x + pt.x, rp.y + pt.y));
+    const rClipped = clipRing(rp.points.map((pt) => ({ x: rp.x + pt.x, y: rp.y + pt.y })));
+    if (rClipped.length < 3) return;
+    const rMeters = rClipped.map((pt) => toRhinoXY(pt.x, pt.y));
     addPrismMeshToRhinoDoc(rhino, doc, rMeters, rBase, rBase + 0.18, layerRoads, {
       road_type: 'NGII_ROADFACE',
     });
