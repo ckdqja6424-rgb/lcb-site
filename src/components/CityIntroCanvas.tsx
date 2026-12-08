@@ -149,21 +149,37 @@ export const CityIntroCanvas: React.FC<Props> = ({ seed = 7, className }) => {
         ];
         const base = pts.map(([x, y]) => P(x, y, 0));
         const top = pts.map(([x, y]) => P(x, y, bh));
+        // 화면 좌표에서 바닥 사각형의 감김 방향 → 각 벽의 바깥 법선이 아래(보는 쪽)를 향하면 그린다
+        let area = 0;
         for (let q = 0; q < 4; q++) {
           const a = base[q];
           const bb = base[(q + 1) % 4];
-          const ny = -(bb[0] - a[0]);
-          if (ny > 0 || (ny === 0 && bb[1] - a[1] > 0)) continue;
+          area += a[0] * bb[1] - bb[0] * a[1];
+        }
+        const sgn = area > 0 ? 1 : -1;
+        for (let q = 0; q < 4; q++) {
+          const a = base[q];
+          const bb = base[(q + 1) % 4];
+          const dx = bb[0] - a[0];
+          const dy = bb[1] - a[1];
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = (sgn * dy) / len;
+          const ny = (-sgn * dx) / len;
+          if (ny <= 0) continue; // 뒤쪽 벽
           g.beginPath();
           g.moveTo(a[0], a[1]);
           g.lineTo(bb[0], bb[1]);
           g.lineTo(top[(q + 1) % 4][0], top[(q + 1) % 4][1]);
           g.lineTo(top[q][0], top[q][1]);
           g.closePath();
-          const lit = 0.5 + 0.5 * Math.abs(Math.sin(Math.atan2(bb[1] - a[1], bb[0] - a[0]) + th));
-          const v = Math.round(70 + 70 * lit);
-          g.fillStyle = b.site ? `rgb(${Math.round(150 + 60 * lit)},30,34)` : `rgb(${v},${v},${v + 2})`;
+          // 왼쪽 위에서 빛: 왼쪽을 향한 벽이 밝고 오른쪽 벽이 어둡다
+          const lit = Math.max(0, Math.min(1, 0.5 - 0.5 * nx));
+          const v = Math.round(78 + 92 * lit);
+          g.fillStyle = b.site ? `rgb(${Math.round(150 + 70 * lit)},${Math.round(24 + 18 * lit)},${Math.round(28 + 18 * lit)})` : `rgb(${v},${v},${v + 3})`;
           g.fill();
+          g.lineWidth = 0.6 * dpr;
+          g.strokeStyle = b.site ? 'rgba(80,0,0,0.35)' : 'rgba(17,17,17,0.35)';
+          g.stroke();
         }
         g.beginPath();
         top.forEach(([x, y], q) => (q ? g.lineTo(x, y) : g.moveTo(x, y)));
@@ -178,15 +194,33 @@ export const CityIntroCanvas: React.FC<Props> = ({ seed = 7, className }) => {
       // 대지 핀
       if (t > 1400) {
         const a = Math.min(1, (t - 1400) / 600);
-        const [px, py] = P(-1, -1, 96 + (reduce ? 0 : Math.sin(t / 380) * 4));
+        const bob = reduce ? 0 : Math.sin(t / 380) * 4;
+        const [px, py] = P(-1, -1, 104 + bob);
+        const [, topY] = P(-1, -1, 74);
         g.globalAlpha = a;
+        // 건물 꼭대기까지 이어지는 지시선
+        g.strokeStyle = 'rgba(239,68,68,0.9)';
+        g.lineWidth = 1.2 * dpr;
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(px, topY);
+        g.stroke();
         g.fillStyle = '#dc2626';
         g.beginPath();
-        g.arc(px, py, 6 * dpr, 0, Math.PI * 2);
+        g.arc(px, py, 5 * dpr, 0, Math.PI * 2);
         g.fill();
-        g.font = `800 ${14 * dpr}px Pretendard, sans-serif`;
+        // 어두운 라벨 바탕
+        g.font = `800 ${12 * dpr}px Pretendard, sans-serif`;
+        const label = 'SITE';
+        const tw = g.measureText(label).width;
+        const lx = px + 10 * dpr;
+        const ly = py - 10 * dpr;
+        g.fillStyle = 'rgba(17,17,17,0.92)';
+        g.fillRect(lx, ly, tw + 12 * dpr, 20 * dpr);
+        g.fillStyle = '#dc2626';
+        g.fillRect(lx, ly, 3 * dpr, 20 * dpr);
         g.fillStyle = '#fff';
-        g.fillText('SITE', px + 11 * dpr, py + 5 * dpr);
+        g.fillText(label, lx + 7 * dpr, ly + 14.5 * dpr);
         g.globalAlpha = 1;
       }
     };

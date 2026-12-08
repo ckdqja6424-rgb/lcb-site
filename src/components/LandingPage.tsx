@@ -95,7 +95,7 @@ export const LandingPage: React.FC<Props> = ({ onStart, onExample }) => {
           </button>
           <button
             onClick={onStart}
-            className="px-3 md:px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-black"
+            className="whitespace-nowrap px-3 md:px-4 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs font-black"
           >
             시작하기 →
           </button>
@@ -129,13 +129,13 @@ export const LandingPage: React.FC<Props> = ({ onStart, onExample }) => {
             <div className="lp-hero-in mt-8 flex flex-col sm:flex-row gap-3" style={{ ['--d' as string]: '480ms' }}>
               <button
                 onClick={onStart}
-                className="px-6 py-4 bg-red-600 hover:bg-red-500 text-white font-black text-base md:text-lg transition-colors"
+                className="whitespace-nowrap px-6 py-4 bg-red-600 hover:bg-red-500 text-white font-black text-base md:text-lg transition-colors"
               >
                 대지 지정하고 시작하기 →
               </button>
               <button
                 onClick={onExample}
-                className="px-6 py-4 border border-neutral-600 hover:border-white text-white font-bold text-base md:text-lg transition-colors"
+                className="whitespace-nowrap px-6 py-4 border border-neutral-600 hover:border-white text-white font-bold text-base md:text-lg transition-colors"
               >
                 예시 대지로 둘러보기
               </button>
@@ -298,10 +298,10 @@ export const LandingPage: React.FC<Props> = ({ onStart, onExample }) => {
             </h2>
           </div>
           <div data-reveal style={{ ['--d' as string]: '120ms' }} className="flex flex-col sm:flex-row gap-3">
-            <button onClick={onStart} className="px-6 py-4 bg-red-600 hover:bg-red-500 font-black text-lg">
+            <button onClick={onStart} className="whitespace-nowrap px-6 py-4 bg-red-600 hover:bg-red-500 font-black text-lg">
               대지 지정하고 시작하기 →
             </button>
-            <button onClick={onExample} className="px-6 py-4 border border-neutral-600 hover:border-white font-bold text-lg">
+            <button onClick={onExample} className="whitespace-nowrap px-6 py-4 border border-neutral-600 hover:border-white font-bold text-lg">
               예시 대지로 둘러보기
             </button>
           </div>
