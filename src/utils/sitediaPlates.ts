@@ -1972,6 +1972,44 @@ export interface PlateStyleOptions {
   siteMarkerColor: string;
   siteMarkerScale: number;
   palette: string;
+  /** 도판 그리는 방식: 기본 / 미니멀 라인 / 해칭 포셰 / 액소노메트릭 돌출 */
+  renderStyle: PlateRenderStyle;
+}
+
+export type PlateRenderStyle = 'default' | 'line' | 'hatch' | 'axon';
+
+export const PLATE_RENDER_STYLES: { id: PlateRenderStyle; label: string; hint: string }[] = [
+  { id: 'default', label: '기본', hint: '면 색 + 옅은 외곽선' },
+  { id: 'line', label: '미니멀 라인', hint: '흰 바탕, 가는 선, 대지만 빨강' },
+  { id: 'hatch', label: '해칭 포셰', hint: '사선 해칭, 손 도면 느낌' },
+  { id: 'axon', label: '입체(액소)', hint: '층수만큼 건물을 세워 그림자와 함께' },
+];
+
+function parseColor(c: string): [number, number, number] | null {
+  const h = c.trim();
+  if (/^#([0-9a-f]{3}){1,2}$/i.test(h)) {
+    const x = h.length === 4 ? h.slice(1).split('').map((d) => d + d).join('') : h.slice(1);
+    return [parseInt(x.slice(0, 2), 16), parseInt(x.slice(2, 4), 16), parseInt(x.slice(4, 6), 16)];
+  }
+  const m = h.match(/rgba?\(([^)]+)\)/i);
+  if (m) {
+    const [r, g, b] = m[1].split(',').map((v) => parseFloat(v));
+    return [r, g, b];
+  }
+  return null;
+}
+
+function shadeColor(c: string, amt: number): string {
+  const rgb = parseColor(c);
+  if (!rgb) return c;
+  const f = (v: number) => Math.round(Math.max(0, Math.min(255, amt < 0 ? v * (1 + amt) : v + (255 - v) * amt)));
+  return `rgb(${f(rgb[0])},${f(rgb[1])},${f(rgb[2])})`;
+}
+
+function isDarkColor(c: string): boolean {
+  const rgb = parseColor(c);
+  if (!rgb) return false;
+  return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] < 110;
 }
 
 export const DEFAULT_PLATE_STYLE: PlateStyleOptions = {
@@ -1984,6 +2022,7 @@ export const DEFAULT_PLATE_STYLE: PlateStyleOptions = {
   siteMarkerColor: '#ef4444',
   siteMarkerScale: 1,
   palette: 'default',
+  renderStyle: 'default',
 };
 
 function niceScaleLength(maxMeters: number): number {
@@ -2440,35 +2479,122 @@ export function renderSiteDiaPlateToCanvas(
     });
   }
 
-  // 3. Real Buildings + Shadows
-  gis.buildings.forEach((b) => {
-    ctx.save();
-    ctx.translate(b.x, b.y);
-
-    const { fill, stroke } = getBuildingColorForPlate(b, plateId, st.palette);
-    ctx.fillStyle = fill;
-    // 색으로 구분하는 도판은 검은 외곽선 대신 옅은 머리카락 선 — 덩어리감은 살리고 무겁지 않게
-    const softEdge = fill !== stroke && !/^rgba\(255,255,255,0\)/.test(fill) && plateId !== 'nolli-map';
-    ctx.strokeStyle = softEdge ? 'rgba(28,25,23,0.30)' : stroke;
-    ctx.lineWidth = softEdge ? 0.5 : 0.9;
-
+  // 3. Real Buildings — 도판 스타일(기본/라인/해칭/액소)에 따라 그리는 방식만 바꾸고, 색이 담은 뜻은 그대로 둔다
+  const look = st.renderStyle || 'default';
+  const bPath = (b: RealGisBuilding, dy = 0) => {
+    ctx.beginPath();
     if (b.points && b.points.length >= 3) {
-      ctx.beginPath();
-      b.points.forEach((pt, idx) => {
-        if (idx === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
+      b.points.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(b.x + pt.x, b.y + pt.y + dy) : ctx.lineTo(b.x + pt.x, b.y + pt.y + dy)));
+    } else {
+      const a = (b.angle * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([u, v], idx) => {
+        const x = (u * b.w) / 2, y = (v * b.h) / 2;
+        const px = b.x + x * c - y * sn, py = b.y + x * sn + y * c + dy;
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       });
-      ctx.closePath();
+    }
+    ctx.closePath();
+  };
+  const bPts = (b: RealGisBuilding): { x: number; y: number }[] => {
+    if (b.points && b.points.length >= 3) return b.points.map((pt) => ({ x: b.x + pt.x, y: b.y + pt.y }));
+    const a = (b.angle * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+      const x = (u * b.w) / 2, y = (v * b.h) / 2;
+      return { x: b.x + x * c - y * sn, y: b.y + x * sn + y * c };
+    });
+  };
+  const isClear = (fill: string) => /^rgba\([^)]*,\s*0\)$/.test(fill.replace(/\s/g, '')) || fill === 'transparent';
+  const isNeutral = (fill: string) => fill === '#d6d3d1' || (plateId === 'amenity-poi' && fill === '#e7e5e4');
+  let hatchDark: CanvasPattern | null = null;
+  let hatchLight: CanvasPattern | null = null;
+  if (look === 'hatch') {
+    const mk = (col: string) => {
+      const pc = document.createElement('canvas');
+      pc.width = pc.height = 7;
+      const x = pc.getContext('2d')!;
+      x.strokeStyle = col;
+      x.lineWidth = 0.8;
+      x.beginPath(); x.moveTo(0, 7); x.lineTo(7, 0); x.moveTo(-1, 1); x.lineTo(1, -1); x.moveTo(6, 8); x.lineTo(8, 6); x.stroke();
+      return ctx.createPattern(pc, 'repeat');
+    };
+    hatchDark = mk('rgba(28,25,23,0.75)');
+    hatchLight = mk('rgba(255,255,255,0.7)');
+  }
+
+  if (look === 'axon') {
+    const ppm = gis.pxPerMeter || 1;
+    const hPx = (b: RealGisBuilding) => {
+      const m = b.heightMeters > 0 ? b.heightMeters : b.floors > 0 ? b.floors * 3.3 : 6;
+      return Math.min(110, m * ppm * 0.55);
+    };
+    const order = [...gis.buildings].sort((a, b) => a.y - b.y);
+    // 바닥 그림자 (남동쪽으로 옅게)
+    ctx.fillStyle = 'rgba(30,41,59,0.10)';
+    order.forEach((b) => {
+      const { fill } = getBuildingColorForPlate(b, plateId, st.palette);
+      if (isClear(fill)) return;
+      const h = hPx(b);
+      ctx.save(); ctx.translate(h * 0.55, h * 0.3); bPath(b); ctx.fill(); ctx.restore();
+    });
+    order.forEach((b) => {
+      const { fill, stroke } = getBuildingColorForPlate(b, plateId, st.palette);
+      if (isClear(fill)) {
+        bPath(b); ctx.strokeStyle = stroke; ctx.lineWidth = 0.6; ctx.stroke();
+        return;
+      }
+      const roof = isNeutral(fill) ? '#ffffff' : fill;
+      const wall = isNeutral(fill) ? '#cbd5e1' : shadeColor(fill, -0.28);
+      const h = hPx(b);
+      const pts = bPts(b);
+      ctx.fillStyle = wall;
+      pts.forEach((p, i) => {
+        const q = pts[(i + 1) % pts.length];
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineTo(q.x, q.y - h); ctx.lineTo(p.x, p.y - h);
+        ctx.closePath(); ctx.fill();
+      });
+      bPath(b, -h);
+      ctx.fillStyle = roof;
+      ctx.fill();
+      ctx.strokeStyle = plateId === 'figure-ground' || plateId === 'void-ground' ? 'rgba(148,163,184,0.5)' : 'rgba(51,65,85,0.45)';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    });
+  } else {
+    gis.buildings.forEach((b) => {
+      const { fill, stroke } = getBuildingColorForPlate(b, plateId, st.palette);
+      bPath(b);
+      if (look === 'line' && !isClear(fill)) {
+        if (isNeutral(fill)) {
+          ctx.strokeStyle = '#8a8a86';
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        return;
+      }
+      if (look === 'hatch' && !isClear(fill)) {
+        const base = isNeutral(fill) ? '#fbfaf6' : fill;
+        ctx.fillStyle = base;
+        ctx.fill();
+        const pat = isDarkColor(base) ? hatchLight : hatchDark;
+        if (pat) { ctx.fillStyle = pat; ctx.fill(); }
+        ctx.strokeStyle = plateId === 'void-ground' ? '#f5f5f4' : '#1c1917';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        return;
+      }
+      ctx.fillStyle = fill;
+      // 색으로 구분하는 도판은 검은 외곽선 대신 옅은 머리카락 선 — 덩어리감은 살리고 무겁지 않게
+      const softEdge = fill !== stroke && !isClear(fill) && plateId !== 'nolli-map';
+      ctx.strokeStyle = softEdge ? 'rgba(28,25,23,0.30)' : stroke;
+      ctx.lineWidth = softEdge ? 0.5 : 0.9;
       ctx.fill();
       ctx.stroke();
-    } else {
-      ctx.rotate((b.angle * Math.PI) / 180);
-      ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
-      ctx.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
-    }
-
-    ctx.restore();
-  });
+    });
+  }
 
   // 3B. 생활편의시설 점
   if (plateId === 'amenity-poi') {
@@ -2497,15 +2623,24 @@ export function renderSiteDiaPlateToCanvas(
   });
   ctx.closePath();
   ctx.lineJoin = 'round';
-  // 흰 후광 → 반투명 채움 → 또렷한 실선: 어떤 바탕색 위에서도 대지가 먼저 읽히게
-  ctx.strokeStyle = plateId === 'void-ground' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.95)';
-  ctx.lineWidth = 6;
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(225, 29, 72, 0.24)';
-  ctx.fill();
-  ctx.strokeStyle = '#e11d48';
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
+  if (look === 'line' || look === 'hatch') {
+    // 라인·해칭: 대지를 빨강으로 꽉 채워 한눈에
+    ctx.fillStyle = '#e11d48';
+    ctx.fill();
+    ctx.strokeStyle = look === 'hatch' ? '#1c1917' : '#e11d48';
+    ctx.lineWidth = look === 'hatch' ? 1.2 : 1;
+    ctx.stroke();
+  } else {
+    // 흰 후광 → 반투명 채움 → 또렷한 실선: 어떤 바탕색 위에서도 대지가 먼저 읽히게
+    ctx.strokeStyle = plateId === 'void-ground' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = look === 'axon' ? 'rgba(225, 29, 72, 0.42)' : 'rgba(225, 29, 72, 0.24)';
+    ctx.fill();
+    ctx.strokeStyle = '#e11d48';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
   ctx.restore();
 
   // 5. Analytical Overlays

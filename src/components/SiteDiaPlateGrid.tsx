@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import {
   DEFAULT_PLATE_STYLE,
+  PLATE_RENDER_STYLES,
   PlateFrameShape,
   PlateStyleOptions,
   SITEDIA_PLATES,
@@ -918,6 +919,12 @@ export const SiteDiaPlateGrid: React.FC<SiteDiaPlateGridProps> = ({
               <span className="font-bold text-neutral-500 mr-1">틀</span>
               {([['circle', '원형'], ['square', '사각']] as const).map(([v, l]) => (
                 <button key={v} onClick={() => setFrameShape(v)} className={`px-2 py-1 border border-neutral-950 font-bold ${frameShape === v ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{l}</button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1" role="group" aria-label="도판 스타일">
+              <span className="font-bold text-neutral-500 mr-1">스타일</span>
+              {PLATE_RENDER_STYLES.map((rs) => (
+                <button key={rs.id} onClick={() => updateStyle({ renderStyle: rs.id })} title={rs.hint} aria-pressed={(plateStyle.renderStyle || 'default') === rs.id} className={`px-2 py-1 border border-neutral-950 font-bold ${(plateStyle.renderStyle || 'default') === rs.id ? 'bg-neutral-950 text-white' : 'bg-white hover:bg-neutral-100'}`}>{rs.label}</button>
               ))}
             </div>
             <label className="flex items-center gap-1.5 font-bold cursor-pointer">
