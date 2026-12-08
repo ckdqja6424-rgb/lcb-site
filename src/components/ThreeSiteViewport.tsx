@@ -86,6 +86,8 @@ export interface ThreeSiteViewportProps {
   getParcelColor: (p: RealGisParcel) => string;
   onSelectBuilding: (b: RealGisBuilding) => void;
   onSelectParcel?: (p: RealGisParcel, shiftKey: boolean) => void;
+  /** 3D 위 버튼으로 정류장 표시를 켜고 끔 */
+  onToggleTransit?: () => void;
 }
 
 function parseCssColorToThree(css: string, fallback = '#d4d4d8'): {
@@ -373,6 +375,7 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
   getParcelColor,
   onSelectBuilding,
   onSelectParcel,
+  onToggleTransit,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -1073,24 +1076,46 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
 
     // 3-I. Transit Stops & Commercial/Amenity 3D Pins
     if (layerVis.transitPois && gis.transits.length > 0) {
+      // 지도 핀 모양(아래로 뾰족한 물방울 + 흰 점) — 공+기둥은 가로수처럼 보여서 바꿈
+      // 버스 = 파랑, 지하철·철도역 = 보라(조금 더 큼)
+      const pinMats = {
+        bus: new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.45 }),
+        subway: new THREE.MeshStandardMaterial({ color: '#7c3aed', roughness: 0.45 }),
+      };
+      const dotMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
       gis.transits.forEach((st) => {
         if (!isInsideAreaBoundary(st.x, st.y, areaShape, 326)) return;
         const [sx, sz] = toXZ(st.x, st.y);
-        const by = sampleElevM(st.x, st.y);
-        const poleGeom = new THREE.CylinderGeometry(0.6, 0.6, 12, 10);
-        poleGeom.translate(sx, by + 6, sz);
-        const headGeom = new THREE.SphereGeometry(
-          st.kind === 'subway' ? 3.2 : 2.2,
-          14,
-          14
-        );
-        headGeom.translate(sx, by + 13, sz);
-        const col = st.kind === 'subway' ? '#2563eb' : '#16a34a';
+        const by = terrainHeightAt(sx, sz);
+        const isSub = st.kind === 'subway';
+        const r = isSub ? 3.4 : 2.7;
+        const tipH = r * 2.4; // 뾰족한 아랫부분 높이
+        const lift = 0.2;
+        const cone = new THREE.ConeGeometry(r * 0.86, tipH, 20, 1, true);
+        cone.rotateX(Math.PI);
+        cone.translate(sx, by + lift + tipH / 2, sz);
+        const head = new THREE.SphereGeometry(r, 20, 16);
+        head.translate(sx, by + lift + tipH, sz);
+        const mat = isSub ? pinMats.subway : pinMats.bus;
+        const coneMesh = new THREE.Mesh(cone, mat);
+        const headMesh = new THREE.Mesh(head, mat);
+        coneMesh.castShadow = headMesh.castShadow = true;
+        coneMesh.name = headMesh.name = isSub ? 'Transit_Subway' : 'Transit_Bus';
+        group.add(coneMesh, headMesh);
+        // 흰 점: 어느 방향에서 봐도 보이게 머리보다 살짝 큰 위치에 작은 구 대신 고리
+        const ring = new THREE.TorusGeometry(r * 0.45, r * 0.16, 8, 24);
+        ring.rotateX(Math.PI / 2);
+        ring.translate(sx, by + lift + tipH + r * 0.92, sz);
+        group.add(new THREE.Mesh(ring, dotMat));
+        // 땅에 닿는 곳 표시(작은 원판)
+        const foot = new THREE.CircleGeometry(r * 0.7, 20);
+        foot.rotateX(-Math.PI / 2);
+        foot.translate(sx, by + 0.35, sz);
         group.add(
-          new THREE.Mesh(poleGeom, new THREE.MeshStandardMaterial({ color: '#ffffff' }))
-        );
-        group.add(
-          new THREE.Mesh(headGeom, new THREE.MeshStandardMaterial({ color: col }))
+          new THREE.Mesh(
+            foot,
+            new THREE.MeshBasicMaterial({ color: isSub ? '#7c3aed' : '#1d4ed8', transparent: true, opacity: 0.35, depthWrite: false })
+          )
         );
       });
     }
@@ -1615,6 +1640,19 @@ export const ThreeSiteViewport: React.FC<ThreeSiteViewportProps> = ({
           >
             윤곽선 {showEdges ? '켬' : '끔'}
           </button>
+          {onToggleTransit && (
+            <button
+              onClick={onToggleTransit}
+              className={`px-2 py-0.5 font-bold ${
+                layerVis.transitPois
+                  ? 'bg-blue-700 text-white'
+                  : 'bg-neutral-900 text-neutral-400'
+              }`}
+              title="버스정류장(파랑)·지하철역(보라) 핀을 켜고 끕니다"
+            >
+              정류장 {layerVis.transitPois ? '켬' : '끔'}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 bg-neutral-950/90 border border-neutral-700 p-1 pointer-events-auto text-[10px]">

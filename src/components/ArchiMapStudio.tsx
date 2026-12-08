@@ -4106,6 +4106,9 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
                     setSelectedBuilding(b);
                     setRightTab('diagram');
                   }}
+                  onToggleTransit={() =>
+                    setLayerVis((prev) => ({ ...prev, transitPois: !prev.transitPois }))
+                  }
                   onSelectParcel={(p, shiftKey) => {
                     setSelectedParcel(p);
                     if (shiftKey) {
@@ -4189,6 +4192,30 @@ export const ArchiMapStudio: React.FC<ArchiMapStudioProps> = ({
               ) : (
                 <div className="text-[10px] text-neutral-600">색이 진할수록 값이 큽니다 · 회색은 자료 없음</div>
               )}
+              {(() => {
+                if (!layerVis.transitPois || viewMode !== '3d-webgl') return null;
+                // 화면 원판 안에 실제로 보이는 정류장만 센다
+                const shown = gis.transits.filter((t) => Math.hypot(t.x, t.y) <= 326);
+                const bus = shown.filter((t) => t.kind === 'bus').length;
+                const sub = shown.length - bus;
+                if (shown.length === 0) return null;
+                return (
+                  <div className="flex items-center gap-3 border-t border-neutral-300 pt-1 text-[10px] font-bold">
+                    {bus > 0 && (
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#1d4ed8] ring-2 ring-white outline outline-1 outline-neutral-950" />
+                        버스정류장 ({bus})
+                      </span>
+                    )}
+                    {sub > 0 && (
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#7c3aed] ring-2 ring-white outline outline-1 outline-neutral-950" />
+                        지하철·철도역 ({sub})
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </main>
