@@ -2408,6 +2408,9 @@ export async function fetchRealSiteGisData(
           10
         );
         const undFlo = parseInt(String(props.undgrnd_floor_co || '0'), 10) || 0;
+        // 지하철·철도 구조물(역사·고가 선로)은 건물 매스가 아니다 — 지상 층수가 없으면 층수를 지어내 세우지 않고 뺀다
+        const bldLabel = `${props.buld_nm || ''} ${props.buld_nm_dc || ''} ${props.bld_nm || ''}`;
+        if (/지하철|도시철도|철도|전철|고가/.test(bldLabel) && !(groFlo > 0)) return;
         const floorsEstimated = !(!isNaN(groFlo) && groFlo > 0);
         const floors = floorsEstimated ? (w * h > 900 ? 4 : 2) : groFlo;
 
@@ -2583,6 +2586,11 @@ export async function fetchRealSiteGisData(
 
           if (tags.building) {
             if (pts.length < 3) return;
+            // 역사·지붕·다리·선로 구조물은 건물 매스로 세우지 않는다
+            if (
+              ['train_station', 'transportation', 'roof', 'bridge', 'canopy'].includes(String(tags.building)) ||
+              tags.railway || tags.bridge || tags.public_transport === 'station' || tags.public_transport === 'platform'
+            ) return;
             const ring =
               pts.length > 3 &&
               pts[0].x === pts[pts.length - 1].x &&
