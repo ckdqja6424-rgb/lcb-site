@@ -42,6 +42,7 @@ import {
 } from './utils/realGisFetcher';
 import { stitchSatelliteUnderlayDataUrl } from './utils/vworldUnderlayStitcher';
 import { TopBar } from './components/TopBar';
+import { LandingPage } from './components/LandingPage';
 import { LeftToolbar } from './components/LeftToolbar';
 import { RightInspector } from './components/RightInspector';
 import { SiteDiaPlateGrid } from './components/SiteDiaPlateGrid';
@@ -148,7 +149,9 @@ export const App: React.FC = () => {
   const activeThemeRef = useRef<DiagramThemeId>('arch-monochrome');
 
   // 처음 들어오면 대지 지정부터 (공유 링크로 들어온 경우는 바로 결과)
-  const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(!initUrl.fromLink);
+  // 처음 들어오면 소개 화면부터 (공유 링크로 들어오면 바로 분석 화면)
+  const [showLanding, setShowLanding] = useState<boolean>(!initUrl.fromLink);
+  const [isMapModalOpen, setIsMapModalOpen] = useState<boolean>(false);
 
   const [activeTool, setActiveTool] = useState<DiagramToolType>('select');
   const activeToolRef = useRef<DiagramToolType>('select');
@@ -1834,8 +1837,18 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-white text-neutral-950 overflow-hidden">
+      {showLanding && (
+        <LandingPage
+          onStart={() => {
+            setShowLanding(false);
+            setIsMapModalOpen(true);
+          }}
+          onExample={() => setShowLanding(false)}
+        />
+      )}
       {/* BIG / OMA Style Top Navigation Bar */}
       <TopBar
+        onShowIntro={() => setShowLanding(true)}
         workspaceView={workspaceView}
         onChangeWorkspaceView={setWorkspaceView}
         projectName={projectName}

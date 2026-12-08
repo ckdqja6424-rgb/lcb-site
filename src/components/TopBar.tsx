@@ -24,6 +24,7 @@ interface TopBarProps {
   onChangeProjectName: (name: string) => void;
   currentAddress?: string;
   onOpenMapModal: () => void;
+  onShowIntro?: () => void;
   onUploadImage: (file: File) => void;
   activeTheme: DiagramThemeId;
   onSelectTheme: (themeId: DiagramThemeId) => void;
@@ -53,6 +54,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeProjectName,
   currentAddress,
   onOpenMapModal,
+  onShowIntro,
   onUploadImage,
   activeTheme,
   onSelectTheme,
@@ -94,7 +96,12 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Left: BIG / OMA Style Architectural Wordmark + 3-Step Workflow Bar */}
       <div className="flex items-center h-full min-w-0 flex-1">
         {/* Stark Black Brand Block */}
-        <div className="flex items-center gap-3 pr-3 md:pr-5 border-r border-neutral-950 h-full shrink-0">
+        <button
+          type="button"
+          onClick={onShowIntro}
+          title="소개 화면 보기"
+          className="flex items-center gap-3 pr-3 md:pr-5 border-r border-neutral-950 h-full shrink-0 text-left"
+        >
           <div className="h-7 px-1.5 bg-neutral-950 text-white flex items-center justify-center font-mono font-black text-xs tracking-tighter">
             LCB
           </div>
@@ -106,7 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               건축 대지 분석
             </div>
           </div>
-        </div>
+        </button>
 
         {/* 3-Step Architectural Workflow Navigation */}
         <nav className="flex items-center h-full border-r border-neutral-950 min-w-0 overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0">
